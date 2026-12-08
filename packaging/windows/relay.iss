@@ -1,0 +1,35 @@
+; Windows installer. Installs for the current user, no administrator needed.
+#define Dolphin Trim(FileRead(FileOpen(SourcePath + "..\..\DOLPHIN_TAG")))
+
+[Setup]
+AppId={{6F2B7C1E-9A54-4D0B-9E0C-7C3F2B1D5A88}
+AppName=Dolphin-Relay
+AppVersion={#Version}
+AppVerName=Dolphin-Relay {#Version} (for Dolphin {#Dolphin})
+DefaultDirName={autopf}\Dolphin-Relay
+DefaultGroupName=Dolphin-Relay
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+LicenseFile=..\..\LICENSE
+OutputBaseFilename=Dolphin-Relay-{#Version}-dolphin-{#Dolphin}-Setup
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+
+[Tasks]
+Name: "desktopicon"; Description: "Desktop icon"
+Name: "autostart"; Description: "Start Dolphin-Relay when Windows starts"; Flags: unchecked
+
+[Files]
+Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+
+[Icons]
+Name: "{group}\Dolphin-Relay"; Filename: "{app}\Dolphin-Relay.exe"
+Name: "{autodesktop}\Dolphin-Relay"; Filename: "{app}\Dolphin-Relay.exe"; Tasks: desktopicon
+Name: "{userstartup}\Dolphin-Relay"; Filename: "{app}\Dolphin-Relay.exe"; Tasks: autostart
+
+[Run]
+Filename: "{app}\Dolphin-Relay.exe"; Description: "Start Dolphin-Relay now"; Flags: postinstall nowait skipifsilent

@@ -1,0 +1,76 @@
+# Debian 13 server from scratch
+
+Commands are for PuTTY, logged in as `root`.
+
+## 1. Basic packages
+
+```
+apt update
+apt install -y xfce4 xfce4-terminal dbus-x11 dbus-user-session tigervnc-standalone-server tigervnc-tools htop unzip thunar-archive-plugin xarchiver 7zip falkon
+adduser dolphin
+runuser -l dolphin -c vncpasswd
+```
+
+| Package | What it is for |
+|---|---|
+| xfce4, xfce4-terminal | Light desktop and its terminal |
+| dbus-x11, dbus-user-session | Background services for the desktop |
+| tigervnc-... | Remote desktop |
+| htop | CPU and memory use |
+| unzip | Unpacks zip files in the terminal: `unzip "file name.zip"` |
+| thunar-archive-plugin, xarchiver, 7zip | Right-click, Extract Here |
+| falkon | Web browser (optional; close it when you are done, it uses memory) |
+
+## 2. Swap (emergency memory)
+
+Check with `free -h`. Only if Swap shows `0B`:
+
+```
+fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab
+```
+
+## 3. Remote desktop at every boot
+
+Paste the whole block:
+
+```
+cat > /etc/systemd/system/vnc-dolphin.service <<'END'
+[Unit]
+Description=VNC desktop for user dolphin
+After=network.target
+
+[Service]
+User=dolphin
+PAMName=login
+WorkingDirectory=/home/dolphin
+ExecStart=/usr/bin/tigervncserver :1 -fg -localhost yes -geometry 1280x720 -xstartup /usr/bin/startxfce4
+ExecStop=/usr/bin/tigervncserver -kill :1
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+END
+systemctl daemon-reload
+systemctl enable --now vnc-dolphin
+systemctl set-default multi-user.target
+```
+
+The desktop only listens inside the server (`-localhost yes`), so connect through SSH:
+
+- PuTTY: `Connection > SSH > Tunnels`, source port `5901`, destination `localhost:5901`, **Add**,
+  save the session and log in.
+- TigerVNC Viewer on Windows: connect to `localhost:5901`.
+
+## 4. Install the relay
+
+Download the `.deb` from **Releases** on your PC and copy it to `/home/dolphin/` with WinSCP. Then:
+
+```
+apt install -y /home/dolphin/dolphin-relay_*_amd64.deb
+```
+
+(If apt mentions that the download is performed unsandboxed, that is only a notice.)
+Close the relay first if it is running, then start it from the desktop icon. It also starts with the
+desktop. The same command updates it; games, saves and settings stay.
+
+The package also adds a rule so the "color managed device" password popup does not appear.

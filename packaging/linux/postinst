@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+# Desktop icon and autostart for the user "dolphin" described in the setup guide.
+user=dolphin
+if [ "$1" = configure ] && id "$user" > /dev/null 2>&1; then
+  home=$(getent passwd "$user" | cut -d: -f6)
+  entry=/usr/share/applications/dolphin-relay.desktop
+  for dir in "$home/games" "$home/Desktop" "$home/.config" "$home/.config/autostart"; do
+    [ -d "$dir" ] || install -d -o "$user" -g "$user" "$dir"
+  done
+  for file in "$home/Desktop/dolphin-relay.desktop" "$home/.config/autostart/dolphin-relay.desktop"; do
+    install -o "$user" -g "$user" -m 755 "$entry" "$file"
+  done
+  # Mark the desktop icon as trusted, so XFCE does not warn about it.
+  icon="$home/Desktop/dolphin-relay.desktop"
+  sum=$(sha256sum "$icon" | cut -d' ' -f1)
+  runuser -u "$user" -- env HOME="$home" dbus-run-session -- \
+    gio set -t string "$icon" metadata::xfce-exe-checksum "$sum" > /dev/null 2>&1 || true
+fi
