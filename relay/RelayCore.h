@@ -10,7 +10,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
-
+#include "Core/Boot/Boot.h"
 #include "Core/NetPlayClient.h"
 #include "Core/NetPlayServer.h"
 #include "UICommon/GameFile.h"
