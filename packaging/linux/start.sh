@@ -4,7 +4,7 @@ export DOLPHIN_RELAY_WRAPPER=1
 quick=0
 while :; do
   began=$(date +%s)
-  /opt/dolphin-relay/dolphin-relay
+  /opt/dolphin-relay/dolphin-relay "$@"
   code=$?
   [ "$code" = 0 ] && exit 0
   if [ "$code" != 42 ] && [ $(( $(date +%s) - began )) -lt 20 ]; then

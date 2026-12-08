@@ -1,5 +1,9 @@
 # Changes
 
+## 0.3
+- Web control page: run the relay without a window and control it from a browser
+- `setup-web.sh`: HTTPS and password with Caddy
+
 ## 0.2
 - Copy IP button
 - Click the empty part of the game list to unselect

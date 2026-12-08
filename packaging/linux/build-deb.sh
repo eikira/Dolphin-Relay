@@ -12,6 +12,8 @@ install -d "$root/DEBIAN" "$root/opt/dolphin-relay" "$root/usr/share/application
 install -m 755 "$binary" "$root/opt/dolphin-relay/dolphin-relay"
 strip "$root/opt/dolphin-relay/dolphin-relay"
 install -m 755 "$here/start.sh" "$root/opt/dolphin-relay/start.sh"
+install -m 755 "$here/setup-web.sh" "$root/opt/dolphin-relay/setup-web.sh"
+install -m 644 "$here/dolphin-relay.service" "$root/opt/dolphin-relay/dolphin-relay.service"
 cp -r "$sys" "$root/opt/dolphin-relay/Sys"
 install -m 644 "$here/45-dolphin-relay-colord.rules" "$root/etc/polkit-1/rules.d/"
 install -m 644 "$here/../../LICENSE" "$root/usr/share/doc/dolphin-relay/copyright"
@@ -34,6 +36,7 @@ Architecture: amd64
 Maintainer: Dolphin-Relay <noreply@example.invalid>
 Depends: libc6 (>= 2.38), libstdc++6, libqt6widgets6, qt6-qpa-plugins, libxcb-cursor0, libevdev2, libudev1, libxi6, libxrandr2, libx11-6, libegl1, libbz2-1.0, xdg-utils
 Recommends: thunar, gvfs, libglib2.0-bin, dbus
+Suggests: caddy
 Section: games
 Priority: optional
 Description: Netplay room for Dolphin without emulation

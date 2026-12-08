@@ -8,9 +8,15 @@ if [ "$1" = configure ] && id "$user" > /dev/null 2>&1; then
   for dir in "$home/games" "$home/Desktop" "$home/.config" "$home/.config/autostart"; do
     [ -d "$dir" ] || install -d -o "$user" -g "$user" "$dir"
   done
-  for file in "$home/Desktop/dolphin-relay.desktop" "$home/.config/autostart/dolphin-relay.desktop"; do
-    install -o "$user" -g "$user" -m 755 "$entry" "$file"
-  done
+  install -o "$user" -g "$user" -m 755 "$entry" "$home/Desktop/dolphin-relay.desktop"
+  if [ -f /etc/systemd/system/dolphin-relay.service ]; then
+    # Web control is on: the service runs the relay, so no autostart with the desktop.
+    install -m 644 /opt/dolphin-relay/dolphin-relay.service /etc/systemd/system/dolphin-relay.service
+    systemctl daemon-reload || true
+    systemctl try-restart dolphin-relay.service || true
+  else
+    install -o "$user" -g "$user" -m 755 "$entry" "$home/.config/autostart/dolphin-relay.desktop"
+  fi
   # Mark the desktop icon as trusted, so XFCE does not warn about it.
   icon="$home/Desktop/dolphin-relay.desktop"
   sum=$(sha256sum "$icon" | cut -d' ' -f1)

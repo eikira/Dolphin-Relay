@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dolphin-Relay</title>
+<style>
+:root { color-scheme: light dark; --bg:#f3f4f6; --card:#fff; --line:#d4d7dd; --text:#1d2127; --dim:#666e7a; --accent:#2563eb; --bad:#b3261e; --good:#277a3e; --warn:#a85d00; }
+@media (prefers-color-scheme: dark) { :root { --bg:#14161a; --card:#1e2127; --line:#353a44; --text:#e8eaed; --dim:#9aa2ae; --accent:#6c9bff; --bad:#ff8a80; --good:#6fd08c; --warn:#ffb45c; } }
+* { box-sizing: border-box; }
+body { margin:0; padding:12px; background:var(--bg); color:var(--text); font:16px/1.4 system-ui, sans-serif; }
+main { max-width:760px; margin:0 auto; }
+section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:12px; }
+h1 { font-size:1.2rem; margin:4px 0 10px; }
+h2 { font-size:.8rem; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 10px; }
+button, input, select { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:7px; padding:8px 12px; max-width:100%; }
+button { cursor:pointer; }
+button:disabled { opacity:.45; cursor:default; }
+button.main { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; }
+.row:first-child { margin-top:0; }
+.grow { flex:1 1 160px; min-width:0; }
+table { width:100%; border-collapse:collapse; }
+td, th { text-align:left; padding:6px 4px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+th { color:var(--dim); font-weight:500; font-size:.85rem; }
+.dim { color:var(--dim); }
+.big { font-size:1.15rem; font-weight:600; overflow-wrap:anywhere; }
+.ports { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; }
+.ports label { display:flex; gap:6px; align-items:center; }
+.ports select { flex:1; min-width:0; }
+pre { margin:0; height:220px; overflow:auto; font-size:.82rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+#note { display:none; position:sticky; top:8px; z-index:1; background:var(--card); border:2px solid var(--bad); border-radius:8px; padding:10px; margin-bottom:12px; }
+summary { cursor:pointer; color:var(--dim); }
+</style>
+</head>
+<body>
+<main>
+<h1>Dolphin-Relay <span class="dim" id="version"></span></h1>
+<div id="note" role="alert"></div>
+
+<section>
+  <div class="big" id="status">Connecting…</div>
+  <div class="row"><span id="address" class="grow dim"></span><button id="copy">Copy address</button></div>
+</section>
+
+<section>
+  <h2>Game</h2>
+  <div class="big" id="current">–</div>
+  <div class="row"><select id="games" class="grow" aria-label="Games"></select><button id="select">Select</button><button id="rescan">Rescan</button></div>
+  <div class="row"><button class="main grow" id="start">▶ Start game</button><button class="grow" id="stop">■ Stop game</button></div>
+  <div class="row"><span class="grow dim" id="saveinfo"></span><button id="upload">Upload save…</button><button id="remove">Remove save</button></div>
+  <input type="file" id="file" accept=".bin,.gci" hidden>
+</section>
+
+<section>
+  <h2>Players</h2>
+  <table><thead><tr><th>Name</th><th>Ping</th><th>Game</th><th></th></tr></thead><tbody id="players"></tbody></table>
+  <div class="row">
+    <label><input type="checkbox" id="locked"> Lock room</label>
+    <span class="grow"></span>
+    <label>Buffer <input type="number" id="buffer" min="1" max="60" style="width:80px"></label>
+  </div>
+  <h2 style="margin-top:14px">GameCube ports</h2>
+  <div class="ports" id="pads"></div>
+  <h2 style="margin-top:14px">Wii Remotes</h2>
+  <div class="ports" id="wiimotes"></div>
+</section>
+
+<section>
+  <h2>Chat and log</h2>
+  <pre id="log"></pre>
+  <form class="row" id="say"><input class="grow" id="message" placeholder="Message to all players" maxlength="200" autocomplete="off"><button>Send</button></form>
+</section>
+
+<section>
+  <details>
+    <summary>Room settings</summary>
+    <div class="row"><label class="grow">Name <input id="s-name" maxlength="30"></label><label>Port <input type="number" id="s-port" min="1024" max="65535" style="width:110px"></label></div>
+    <div class="row"><label><input type="checkbox" id="s-listed"> List in server browser</label></div>
+    <div class="row"><input class="grow" id="s-session" placeholder="Session name"><select id="s-region" aria-label="Region"></select><input class="grow" id="s-password" placeholder="List password (optional)" autocomplete="off"></div>
+    <div class="row"><button id="open">Open room</button><button id="restart">Restart relay</button></div>
+    <div class="row dim">Settings can be changed while the room is closed.</div>
+  </details>
+</section>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let state = null, noteTimer = 0, settingsLoaded = false, busy = false;
+
+function note(text) {
+  const box = $("note");
+  box.textContent = text;
+  box.style.display = text ? "block" : "none";
+  clearTimeout(noteTimer);
+  if (text) noteTimer = setTimeout(() => note(""), 8000);
+}
+
+async function post(url, body, type) {
+  busy = true;
+  try {
+    const r = await fetch(url, {method: "POST", headers: {"X-Dolphin-Relay": "1", "Content-Type": type}, body});
+    const reply = await r.json();
+    note(reply.error || "");
+  } catch (e) {
+    note("The relay did not answer.");
+  }
+  busy = false;
+  await refresh();
+}
+const act = (action, extra) => post("api/action", JSON.stringify(Object.assign({action}, extra)), "application/json");
+
+// Only rebuild a list when its content changed, so an open drop-down does not close.
+function options(select, items, value) {
+  const key = JSON.stringify(items);
+  if (select.dataset.key !== key) {
+    select.replaceChildren(...items.map(([v, label]) => new Option(label, v)));
+    select.dataset.key = key;
+    if (value === undefined) value = select.dataset.value;
+  }
+  if (value !== undefined && document.activeElement !== select) select.value = value;
+}
+
+function chosenGame() { return state.games.find(g => g.path === $("games").value); }
+
+function ports(kind, box) {
+  if (!box.childElementCount) {
+    for (let slot = 0; slot < 4; ++slot) {
+      const label = document.createElement("label"), select = document.createElement("select");
+      select.addEventListener("change", () => act("assign", {kind, slot, pid: Number(select.value)}));
+      label.append(String(slot + 1), select);
+      box.append(label);
+    }
+  }
+  const items = [[0, "–"], ...state.players.map(p => [p.pid, p.name])];
+  box.querySelectorAll("select").forEach((select, slot) => {
+    options(select, items, state[kind][slot]);
+    select.disabled = !state.open || state.running;
+  });
+}
+
+function showSave() {
+  const g = chosenGame();
+  $("saveinfo").textContent = !g ? "" : g.save ? "Server save for the chosen game: yes" : "Server save for the chosen game: none";
+  $("remove").disabled = !g || !g.save;
+  $("upload").disabled = !g;
+  $("select").disabled = !g;
+}
+
+function render() {
+  const s = state;
+  $("version").textContent = s.version + " · for Dolphin " + s.dolphin;
+  const status = !s.open ? ["Room closed", "--bad"] : s.running ? ["In game (nobody can join)", "--warn"]
+      : s.locked ? ["Locked", "--good"] : ["Waiting for players", "--good"];
+  $("status").textContent = "● " + status[0];
+  $("status").style.color = "var(" + status[1] + ")";
+  $("address").textContent = "Players connect to " + location.hostname + " port " + s.settings.port;
+  $("current").textContent = s.game || "No game selected";
+
+  const first = !$("games").dataset.key;
+  options($("games"), s.games.map(g => [g.path, g.name + " (" + g.id + ")"]));
+  const current = s.games.find(g => g.current);
+  if (first && current) $("games").value = current.path;
+  $("games").dataset.value = $("games").value;
+  showSave();
+
+  $("start").disabled = !s.open || s.running || !s.players.length || !s.game;
+  $("stop").disabled = !s.running;
+
+  $("players").replaceChildren(...(s.players.length ? s.players.map(p => {
+    const row = document.createElement("tr");
+    for (const text of [p.name, p.ping + " ms", !s.game ? "–" : p.ok ? "ok" : "missing"]) row.insertCell().textContent = text;
+    const kick = document.createElement("button");
+    kick.textContent = "Kick";
+    kick.onclick = () => { if (confirm("Remove " + p.name + "?")) act("kick", {pid: p.pid}); };
+    row.insertCell().append(kick);
+    return row;
+  }) : [(() => { const row = document.createElement("tr"), cell = row.insertCell(); cell.colSpan = 4; cell.className = "dim"; cell.textContent = "Nobody here yet"; return row; })()]));
+
+  $("locked").checked = s.locked;
+  if (document.activeElement !== $("buffer")) $("buffer").value = s.buffer;
+  ports("pads", $("pads"));
+  ports("wiimotes", $("wiimotes"));
+
+  const log = $("log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 5;
+  const text = s.log.join("\n");
+  if (log.textContent !== text) {
+    log.textContent = text;
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+
+  options($("s-region"), s.regions);
+  if (!settingsLoaded || s.open) {
+    $("s-name").value = s.settings.name;
+    $("s-port").value = s.settings.port;
+    $("s-listed").checked = s.settings.listed;
+    $("s-session").value = s.settings.session;
+    $("s-region").value = s.settings.region;
+    $("s-password").value = s.settings.password;
+    settingsLoaded = true;
+  }
+  for (const id of ["s-name", "s-port", "s-listed", "s-session", "s-region", "s-password"]) $(id).disabled = s.open;
+  $("open").textContent = s.open ? "Close room" : "Open room";
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("api/state");
+    if (!r.ok) throw new Error();
+    state = await r.json();
+    render();
+  } catch (e) {
+    $("status").textContent = "● No connection to the relay";
+    $("status").style.color = "var(--bad)";
+  }
+}
+
+$("games").onchange = () => { $("games").dataset.value = $("games").value; showSave(); };
+$("select").onclick = () => {
+  if (!state.running || confirm("This stops the running game for everyone. Continue?")) act("select", {path: $("games").value});
+};
+$("rescan").onclick = () => act("rescan");
+$("start").onclick = () => act("start");
+$("stop").onclick = () => act("stop");
+$("locked").onchange = () => act("lock", {value: $("locked").checked});
+$("buffer").onchange = () => act("buffer", {value: Number($("buffer").value)});
+$("say").onsubmit = e => {
+  e.preventDefault();
+  const text = $("message").value.trim();
+  if (text) act("say", {text});
+  $("message").value = "";
+};
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(location.hostname); note(""); $("copy").textContent = "Copied"; }
+  catch (e) { note("Copying is not possible here. The address is " + location.hostname); }
+  setTimeout(() => $("copy").textContent = "Copy address", 2000);
+};
+$("upload").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  const file = $("file").files[0], game = $("games").value;
+  $("file").value = "";
+  if (!file) return;
+  if (file.size > 16 * 1024 * 1024) { note("That file is too large to be a save."); return; }
+  await post("api/save?game=" + encodeURIComponent(game) + "&name=" + encodeURIComponent(file.name), file, "application/octet-stream");
+};
+$("remove").onclick = () => { if (confirm("Delete the server's save for this game?")) act("remove_save", {path: $("games").value}); };
+$("open").onclick = () => {
+  if (state.open) {
+    if (!state.players.length || confirm("Close the room? Everyone will be disconnected.")) act("close");
+  } else {
+    act("open", {name: $("s-name").value, port: Number($("s-port").value), listed: $("s-listed").checked,
+                 session: $("s-session").value, region: $("s-region").value, password: $("s-password").value});
+  }
+};
+$("restart").onclick = () => { if (confirm("Restart the relay? Everyone will be disconnected.")) { settingsLoaded = false; act("restart"); } };
+
+(async function loop() {
+  if (!busy && !document.hidden) await refresh();
+  setTimeout(loop, 1500);
+})();
+</script>
+</body>
+</html>

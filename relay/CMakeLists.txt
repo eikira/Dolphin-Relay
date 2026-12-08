@@ -12,8 +12,20 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 add_library(relaycore STATIC RelayCore.cpp)
 target_link_libraries(relaycore PUBLIC core uicommon discio common)
 
-add_executable(dolphin-relay Main.cpp HostStubs.cpp)
-target_link_libraries(dolphin-relay PRIVATE relaycore Qt6::Widgets)
+# The control page is compiled into the program.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt" RELAY_VERSION LIMIT_COUNT 1)
+add_custom_command(
+  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/DolphinRelay/WebPage.h"
+  COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/web/index.html"
+          "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/DolphinRelay/WebPage.h"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/embed.cmake"
+  DEPENDS web/index.html embed.cmake)
+
+add_executable(dolphin-relay Main.cpp HostStubs.cpp Web.cpp
+  "${CMAKE_CURRENT_BINARY_DIR}/DolphinRelay/WebPage.h")
+target_include_directories(dolphin-relay PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(dolphin-relay PRIVATE RELAY_VERSION="${RELAY_VERSION}")
+target_link_libraries(dolphin-relay PRIVATE relaycore Qt6::Widgets enet::enet)
 
 add_executable(relay-test EXCLUDE_FROM_ALL Test.cpp HostStubs.cpp)
 target_link_libraries(relay-test PRIVATE relaycore)

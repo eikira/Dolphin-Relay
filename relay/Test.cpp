@@ -133,18 +133,20 @@ int main(int argc, char** argv)
   UICommon::CreateDirectories();
   UICommon::Init();
 
-  if (argc > 3 && std::string(argv[3]) == "demo")  // demo: four clients join an already running relay and stay a while
+  // demo [port] [seconds]: four clients join an already running relay and stay a while
+  if (argc > 3 && std::string(argv[3]) == "demo")
   {
     std::vector<std::unique_ptr<FakePlayer>> demo;
     for (const char* name : {"Anna", "Ben", "Carl", "Dora"})
     {
       auto p = std::make_unique<FakePlayer>();
       p->game = std::make_shared<const UICommon::GameFile>(game_path);
-      p->client = std::make_unique<NetPlay::NetPlayClient>("127.0.0.1", 2626, p.get(), name,
+      p->client = std::make_unique<NetPlay::NetPlayClient>(
+          "127.0.0.1", static_cast<u16>(argc > 4 ? std::stoi(argv[4]) : 2626), p.get(), name,
                                                            NetPlay::NetTraversalConfig{});
       demo.push_back(std::move(p));
     }
-    std::this_thread::sleep_for(9s);
+    std::this_thread::sleep_for(std::chrono::seconds(argc > 5 ? std::stoi(argv[5]) : 9));
     std::_Exit(0);
   }
 

@@ -4,13 +4,14 @@ A netplay room for the [Dolphin emulator](https://dolphin-emu.org) that nobody h
 It passes button presses between players and runs **no emulation**, so a small server is enough.
 Players use the normal, unmodified Dolphin.
 
-**Current version:** relay 0.2 for **Dolphin 2609b**
+**Current version:** relay 0.3 for **Dolphin 2609b**
 
 | Guide | What is in it |
 |---|---|
 | [Using the relay](docs/USING.md) | Joining, games, controllers, saves, cheats |
 | [Windows setup](docs/SETUP-WINDOWS.md) | Installer, firewall, router |
 | [Linux server setup](docs/SETUP-LINUX-SERVER.md) | Debian 13 server from scratch, remote desktop, Falkon |
+| [Web control](docs/WEB-CONTROL.md) | Control the server relay from a browser, without the remote desktop |
 | [Building a release](docs/BUILDING.md) | The "Run workflow" button, new Dolphin versions |
 
 ## Download
@@ -25,7 +26,8 @@ Open **Releases** (right side of the repository page) and take the file for your
 | System | State |
 |---|---|
 | Debian 13 server | In use: joining, playing, Wii and GameCube saves, restart after reboot |
-| Debian package (`.deb`) | New, not yet installed on a real server |
+| Debian package (`.deb`) | New, being tried on a real server |
+| Web control | New: tested automatically and in a browser, not yet on a real server |
 | Windows | New, not yet tried |
 | macOS | Not built yet |
 | Four real players at once | Not yet tried (automated test uses five) |

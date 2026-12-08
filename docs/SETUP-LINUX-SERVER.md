@@ -73,4 +73,15 @@ apt install -y /home/dolphin/dolphin-relay_*_amd64.deb
 Close the relay first if it is running, then start it from the desktop icon. It also starts with the
 desktop. The same command updates it; games, saves and settings stay.
 
+### Without PuTTY: a right-click "Install package" entry (set up once)
+
+On the remote desktop, in the file manager: **Edit > Configure custom actions > +**
+
+- Name: `Install package`
+- Command: `xfce4-terminal --hold -x pkexec apt install -y %f`
+- Appearance Conditions tab: File Pattern `*.deb`, tick only **Other Files**
+
+From then on: close the relay, right-click the downloaded `.deb`, **Install package**, enter the root
+password.
+
 The package also adds a rule so the "color managed device" password popup does not appear.

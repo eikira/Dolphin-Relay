@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <memory>
+#include <string_view>
 #include <thread>
 
 #include <QApplication>
@@ -17,9 +20,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLockFile>
@@ -32,6 +39,7 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -42,6 +50,8 @@
 #include "Common/Version.h"
 #include "DiscIO/Enums.h"
 #include "DolphinRelay/RelayCore.h"
+#include "DolphinRelay/Web.h"
+#include "DolphinRelay/WebPage.h"
 #include "UICommon/NetPlayIndex.h"
 #include "UICommon/UICommon.h"
 
@@ -84,8 +94,8 @@ protected:
 class Window final : public QWidget
 {
 public:
-  explicit Window(const QString& data_dir)
-      : m_data_dir(data_dir),
+  Window(const QString& data_dir, bool headless)
+      : m_data_dir(data_dir), m_headless(headless),
         m_settings(data_dir + QStringLiteral("/relay.ini"), QSettings::IniFormat)
   {
     BuildUi();
@@ -114,8 +124,23 @@ public:
     Refresh();
   }
 
+  // The control page. Listens on this machine only.
+  bool StartWeb(u16 port)
+  {
+    if (!m_web.Listen(port, [this](const Relay::WebRequest& r) { return HandleWeb(r); }))
+    {
+      Log(QStringLiteral("Web control: port %1 is not available.").arg(port));
+      return false;
+    }
+    connect(&m_web_timer, &QTimer::timeout, this, [this] { m_web.Poll(); });
+    m_web_timer.start(30);
+    Log(QStringLiteral("Web control on http://127.0.0.1:%1").arg(port));
+    return true;
+  }
+
   ~Window() override
   {
+    m_web_timer.stop();
     m_timer.stop();
     s_instance = nullptr;
     m_core.reset();
@@ -324,6 +349,14 @@ private:
   void Log(const QString& line)
   {
     const QDateTime now = QDateTime::currentDateTime();
+    m_recent.push_back(now.toString(QStringLiteral("HH:mm:ss  ")) + line);
+    if (m_recent.size() > 200)
+      m_recent.pop_front();
+    if (m_headless)  // ends up in the system journal
+    {
+      std::printf("%s\n", line.toUtf8().constData());
+      std::fflush(stdout);
+    }
     m_log->appendPlainText(now.toString(QStringLiteral("HH:mm:ss  ")) + line);
     if (m_log_file.isOpen())
     {
@@ -374,6 +407,8 @@ private:
 
   bool Confirm(const QString& question)
   {
+    if (m_headless)  // nobody could answer; the control page asks its own questions
+      return false;
     return QMessageBox::question(this, QStringLiteral("Dolphin-Relay"), question) ==
            QMessageBox::Yes;
   }
@@ -381,7 +416,8 @@ private:
   void Warn(const QString& message)
   {
     Log(message);
-    QMessageBox::warning(this, QStringLiteral("Dolphin-Relay"), message);
+    if (!m_headless)
+      QMessageBox::warning(this, QStringLiteral("Dolphin-Relay"), message);
   }
 
   int PlayerCount()
@@ -400,27 +436,31 @@ private:
       }
       m_core->CloseRoom();
     }
-    else
+    else if (const QString error = OpenRoom(); !error.isEmpty())
     {
-      Relay::RoomOptions options;
-      options.name = m_name->text().trimmed().toStdString();
-      if (options.name.empty())
-        options.name = "Server";
-      options.port = static_cast<u16>(m_port->value());
-      options.list_in_browser = m_listed->isChecked();
-      options.session_name = m_session->text().trimmed().toStdString();
-      options.region = m_region->currentData().toString().toStdString();
-      options.password = m_password->text().toStdString();
-      if (options.list_in_browser && options.session_name.empty())
-      {
-        Warn(QStringLiteral("Enter a session name to list the room."));
-        return;
-      }
-      SaveSettings();
-      if (m_core->OpenRoom(options))
-        m_core->Server()->SetRoomLocked(m_locked->isChecked());
+      Warn(error);
     }
     Refresh();
+  }
+
+  QString OpenRoom()
+  {
+    Relay::RoomOptions options;
+    options.name = m_name->text().trimmed().toStdString();
+    if (options.name.empty())
+      options.name = "Server";
+    options.port = static_cast<u16>(m_port->value());
+    options.list_in_browser = m_listed->isChecked();
+    options.session_name = m_session->text().trimmed().toStdString();
+    options.region = m_region->currentData().toString().toStdString();
+    options.password = m_password->text().toStdString();
+    if (options.list_in_browser && options.session_name.empty())
+      return QStringLiteral("Enter a session name to list the room.");
+    SaveSettings();
+    if (!m_core->OpenRoom(options))
+      return QStringLiteral("The room could not be opened. Is port %1 in use?").arg(options.port);
+    m_core->Server()->SetRoomLocked(m_locked->isChecked());
+    return {};
   }
 
   // Asks Dolphin's own address service for this machine's public IP.
@@ -630,6 +670,300 @@ private:
     m_say->clear();
   }
 
+  // --- control page -------------------------------------------------------
+
+  static Relay::WebResponse Reply(const QString& error = {})
+  {
+    QJsonObject reply;
+    reply[QStringLiteral("error")] = error;
+    return {200, "application/json",
+            QJsonDocument(reply).toJson(QJsonDocument::Compact).toStdString()};
+  }
+
+  Relay::WebResponse HandleWeb(const Relay::WebRequest& request)
+  {
+    if (request.method == "GET" && (request.path == "/" || request.path == "/index.html"))
+      return {200, "text/html; charset=utf-8", std::string(WEB_PAGE, sizeof(WEB_PAGE))};
+    if (request.method == "GET" && request.path == "/api/state")
+      return {200, "application/json", State()};
+    if (request.method == "POST" && request.path == "/api/action")
+    {
+      const QJsonDocument json = QJsonDocument::fromJson(QByteArray::fromStdString(request.body));
+      if (!json.isObject())
+        return {400, "text/plain", "bad request"};
+      const QString error = Action(json.object());
+      Refresh();
+      return Reply(error);
+    }
+    if (request.method == "POST" && request.path == "/api/save")
+    {
+      const auto game = request.query.find("game");
+      const auto name = request.query.find("name");
+      if (game == request.query.end() || name == request.query.end())
+        return {400, "text/plain", "bad request"};
+      return Reply(UploadSave(Q(game->second), Q(name->second), request.body));
+    }
+    return {404, "text/plain", "not found"};
+  }
+
+  std::string State()
+  {
+    const bool open = m_core->IsOpen();
+    auto* server = m_core->Server();
+    const auto current = m_core->Game();
+
+    QJsonObject s;
+    s[QStringLiteral("version")] = QStringLiteral(RELAY_VERSION);
+    s[QStringLiteral("dolphin")] = DolphinVersion();
+    s[QStringLiteral("open")] = open;
+    s[QStringLiteral("running")] =
+        open && (server->IsGameRunning() || server->IsStartPending());
+    s[QStringLiteral("locked")] = m_locked->isChecked();
+    s[QStringLiteral("buffer")] = m_buffer->value();
+    s[QStringLiteral("game")] = current ? Q(m_core->GameName()) : QString();
+
+    QJsonArray games;
+    for (const auto& game : m_list)
+    {
+      QJsonObject g;
+      g[QStringLiteral("path")] = Q(game->GetFilePath());
+      g[QStringLiteral("name")] = Q(game->GetFileName());
+      g[QStringLiteral("id")] = Q(game->GetGameID());
+      g[QStringLiteral("save")] = m_core->HasSave(*game);
+      g[QStringLiteral("current")] = current && current->GetFilePath() == game->GetFilePath();
+      games.append(g);
+    }
+    s[QStringLiteral("games")] = games;
+
+    QJsonArray players;
+    if (open)
+    {
+      for (const auto& player : server->GetRelayPlayers())
+      {
+        QJsonObject p;
+        p[QStringLiteral("pid")] = player.pid;
+        p[QStringLiteral("name")] = Q(player.name);
+        p[QStringLiteral("ping")] = static_cast<int>(player.ping);
+        p[QStringLiteral("ok")] =
+            player.game_status == NetPlay::SyncIdentifierComparison::SameGame;
+        players.append(p);
+      }
+    }
+    s[QStringLiteral("players")] = players;
+
+    for (int kind = 0; kind < 2; ++kind)
+    {
+      const auto mapping = !open ? NetPlay::PadMappingArray{} :
+                           kind == 0 ? server->GetPadMapping() :
+                                       server->GetWiimoteMapping();
+      QJsonArray ports;
+      for (const auto pid : mapping)
+        ports.append(static_cast<int>(pid));
+      s[kind == 0 ? QStringLiteral("pads") : QStringLiteral("wiimotes")] = ports;
+    }
+
+    QJsonObject settings;
+    settings[QStringLiteral("name")] = m_name->text();
+    settings[QStringLiteral("port")] = m_port->value();
+    settings[QStringLiteral("listed")] = m_listed->isChecked();
+    settings[QStringLiteral("session")] = m_session->text();
+    settings[QStringLiteral("region")] = m_region->currentData().toString();
+    settings[QStringLiteral("password")] = m_password->text();
+    s[QStringLiteral("settings")] = settings;
+
+    QJsonArray regions;
+    for (int i = 0; i < m_region->count(); ++i)
+      regions.append(QJsonArray{m_region->itemData(i).toString(), m_region->itemText(i)});
+    s[QStringLiteral("regions")] = regions;
+
+    QJsonArray log;
+    for (const QString& line : m_recent)
+      log.append(line);
+    s[QStringLiteral("log")] = log;
+    return QJsonDocument(s).toJson(QJsonDocument::Compact).toStdString();
+  }
+
+  // Only games found in the games folder can be named by the page.
+  std::shared_ptr<const UICommon::GameFile> ListedGame(const QString& path) const
+  {
+    for (const auto& game : m_list)
+    {
+      if (Q(game->GetFilePath()) == path)
+        return game;
+    }
+    return nullptr;
+  }
+
+  QString Action(const QJsonObject& request)
+  {
+    const QString action = request[QStringLiteral("action")].toString();
+    const bool open = m_core->IsOpen();
+    auto* server = m_core->Server();
+
+    if (action == QStringLiteral("start"))
+      return Q(m_core->Start());
+    if (action == QStringLiteral("stop"))
+    {
+      m_core->Stop();
+      return {};
+    }
+    if (action == QStringLiteral("rescan"))
+    {
+      ScanGames();
+      return {};
+    }
+    if (action == QStringLiteral("select") || action == QStringLiteral("remove_save"))
+    {
+      const auto game = ListedGame(request[QStringLiteral("path")].toString());
+      if (!game)
+        return QStringLiteral("That game is not in the list. Press Rescan.");
+      if (action == QStringLiteral("select"))
+      {
+        UseGame(game);
+        SaveSettings();
+      }
+      else
+      {
+        m_core->RemoveSave(*game);
+        Log(QStringLiteral("Save removed for %1").arg(Q(game->GetGameID())));
+        FillGames();
+      }
+      return {};
+    }
+    if (action == QStringLiteral("lock"))
+    {
+      m_locked->setChecked(request[QStringLiteral("value")].toBool());
+      return {};
+    }
+    if (action == QStringLiteral("buffer"))
+    {
+      m_buffer->setValue(request[QStringLiteral("value")].toInt(m_buffer->value()));
+      SaveSettings();
+      return {};
+    }
+    if (action == QStringLiteral("say"))
+    {
+      m_core->Say(request[QStringLiteral("text")].toString().trimmed().left(200).toStdString());
+      return {};
+    }
+    if (action == QStringLiteral("kick"))
+    {
+      const int pid = request[QStringLiteral("pid")].toInt();
+      if (open)
+      {
+        for (const auto& player : server->GetRelayPlayers())
+        {
+          if (player.pid == pid)
+            server->KickPlayer(player.pid);
+        }
+      }
+      return {};
+    }
+    if (action == QStringLiteral("assign"))
+    {
+      const QString kind = request[QStringLiteral("kind")].toString();
+      const int slot = request[QStringLiteral("slot")].toInt(-1);
+      const int pid = request[QStringLiteral("pid")].toInt(-1);
+      if (!open || server->IsGameRunning() || server->IsStartPending())
+        return QStringLiteral("Controllers can only be changed in the lobby.");
+      bool known = pid == 0;
+      for (const auto& player : server->GetRelayPlayers())
+        known |= player.pid == pid;
+      if (!known || slot < 0 || slot > 3 ||
+          (kind != QStringLiteral("pads") && kind != QStringLiteral("wiimotes")))
+      {
+        return QStringLiteral("That player is no longer there.");
+      }
+      const bool pads = kind == QStringLiteral("pads");
+      auto mapping = pads ? server->GetPadMapping() : server->GetWiimoteMapping();
+      mapping[slot] = static_cast<NetPlay::PlayerId>(pid);
+      if (pads)
+        server->SetPadMapping(mapping);
+      else
+        server->SetWiimoteMapping(mapping);
+      return {};
+    }
+    if (action == QStringLiteral("close"))
+    {
+      m_core->CloseRoom();
+      return {};
+    }
+    if (action == QStringLiteral("open"))
+    {
+      if (open)
+        return {};
+      const int port = request[QStringLiteral("port")].toInt();
+      if (port < m_port->minimum() || port > m_port->maximum())
+        return QStringLiteral("The port must be between 1024 and 65535.");
+      m_name->setText(request[QStringLiteral("name")].toString().left(30));
+      m_port->setValue(port);
+      m_listed->setChecked(request[QStringLiteral("listed")].toBool());
+      m_session->setText(request[QStringLiteral("session")].toString().left(100));
+      const int region = m_region->findData(request[QStringLiteral("region")].toString());
+      if (region >= 0)
+        m_region->setCurrentIndex(region);
+      m_password->setText(request[QStringLiteral("password")].toString().left(100));
+      return OpenRoom();
+    }
+    if (action == QStringLiteral("restart"))
+    {
+      SaveSettings();
+      m_restarting = true;
+      // Give the answer time to reach the browser first.
+      QTimer::singleShot(500, this, [] { QApplication::exit(EXIT_RESTART); });
+      return {};
+    }
+    return QStringLiteral("Unknown action.");
+  }
+
+  QString UploadSave(const QString& game_path, const QString& name, const std::string& bytes)
+  {
+    const auto game = ListedGame(game_path);
+    if (!game)
+      return QStringLiteral("That game is not in the list. Press Rescan.");
+
+    // The name comes from outside: keep only harmless characters, no folders.
+    QString safe;
+    for (const QChar c : name.section(u'/', -1).section(u'\\', -1).right(80))
+    {
+      const bool plain = c.unicode() < 128 && (c.isLetterOrNumber() || c == u'.' || c == u'-' ||
+                                               c == u'_' || c == u' ');
+      safe += plain ? c : QChar(u'_');
+    }
+    while (safe.startsWith(u'.'))
+      safe.remove(0, 1);
+    if (!safe.endsWith(QStringLiteral(".gci"), Qt::CaseInsensitive) &&
+        !safe.endsWith(QStringLiteral(".bin"), Qt::CaseInsensitive))
+    {
+      return QStringLiteral("Choose a .gci (GameCube) or data.bin (Wii) file.");
+    }
+
+    QTemporaryDir folder;
+    if (!folder.isValid())
+      return QStringLiteral("The server could not store the file.");
+    const QString path = folder.filePath(safe);
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly) ||
+        file.write(bytes.data(), static_cast<qint64>(bytes.size())) !=
+            static_cast<qint64>(bytes.size()))
+    {
+      return QStringLiteral("The server could not store the file.");
+    }
+    file.close();
+
+    const std::string error = m_core->ImportSave(*game, StringToPath(path.toStdString()));
+    if (!error.empty())
+    {
+      Log(Q(error));
+      return Q(error);
+    }
+    Log(QStringLiteral("Save imported for %1").arg(Q(game->GetGameID())));
+    FillGames();
+    return {};
+  }
+
+  // ------------------------------------------------------------------------
+
   void Refresh()
   {
     const bool open = m_core->IsOpen();
@@ -710,10 +1044,14 @@ private:
   static inline Window* s_instance = nullptr;
 
   QString m_data_dir;
+  bool m_headless;
   QString m_games_dir;
   QSettings m_settings;
   QFile m_log_file;
   QTimer m_timer;
+  QTimer m_web_timer;
+  Relay::WebServer m_web;
+  std::deque<QString> m_recent;
   bool m_restarting = false;
   std::unique_ptr<Relay::Core> m_core;
   std::vector<std::shared_ptr<const UICommon::GameFile>> m_list;
@@ -731,6 +1069,14 @@ private:
 
 int main(int argc, char* argv[])
 {
+  // --headless: no window at all, controlled through the web page.
+  bool headless = false;
+#ifndef _WIN32
+  for (int i = 1; i < argc; ++i)
+    headless |= std::string_view(argv[i]) == "--headless";
+  if (headless)
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+#endif
   QApplication app(argc, argv);
   app.setStyle(QStringLiteral("Fusion"));
   app.setStyleSheet(QStringLiteral(
@@ -752,9 +1098,25 @@ int main(int argc, char* argv[])
     data_dir = args[i + 1];
   QDir().mkpath(data_dir);
 
+  // --web [port] switches the control page on.
+  int web_port = 0;
+  if (const int i = args.indexOf(QStringLiteral("--web")); i >= 0)
+  {
+    web_port = i + 1 < args.size() ? args[i + 1].toInt() : 0;
+    if (web_port <= 0 || web_port > 65535)
+      web_port = 8080;
+  }
+  if (headless && web_port == 0)
+    web_port = 8080;
+
   QLockFile lock(data_dir + QStringLiteral("/relay.lock"));
   if (!lock.tryLock(500))
   {
+    if (headless)
+    {
+      std::fprintf(stderr, "Dolphin-Relay is already running.\n");
+      return 1;
+    }
     QMessageBox::information(nullptr, QStringLiteral("Dolphin-Relay"),
                              QStringLiteral("Dolphin-Relay is already running."));
     return 0;
@@ -766,9 +1128,12 @@ int main(int argc, char* argv[])
 
   int result;
   {
-    Window window(data_dir);
-    window.show();
-    result = app.exec();
+    Window window(data_dir, headless);
+    const bool web_ok = web_port == 0 || window.StartWeb(static_cast<u16>(web_port));
+    if (!headless)
+      window.show();
+    // Without a window and without the web page there would be no way to control it.
+    result = headless && !web_ok ? 1 : app.exec();
   }
   UICommon::Shutdown();
   // The Linux start script restarts us itself; elsewhere we start the new copy here.

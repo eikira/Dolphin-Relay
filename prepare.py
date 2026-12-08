@@ -30,4 +30,5 @@ run("git", "submodule", "update", "--init", "--recursive", "--depth", "1", "--jo
     cwd=target)
 run("git", "apply", "--whitespace=nowarn", str(here / "patches" / "dolphin.patch"), cwd=target)
 shutil.copytree(here / "relay", target / "Source" / "Core" / "DolphinRelay")
+shutil.copy(here / "VERSION", target / "Source" / "Core" / "DolphinRelay" / "VERSION.txt")
 # The changes stay uncommitted on purpose: a new commit would change the netplay version.
