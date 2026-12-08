@@ -95,7 +95,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates \
             pkg-config python3 gettext gh qt6-base-dev libx11-dev libxi-dev libxrandr-dev \
-            libevdev-dev libudev-dev libgl-dev libegl-dev libbz2-dev
+            libevdev-dev libudev-dev libgl-dev libegl-dev libbz2-dev iproute2 procps qt6-qpa-plugins
       - uses: actions/checkout@v5
       - name: Get Dolphin and add the relay
         run: python3 prepare.py /tmp/d
@@ -108,7 +108,9 @@ jobs:
           cmake --build /tmp/d/build --target dolphin-relay relay-test
           cp -r /tmp/d/Data/Sys /tmp/d/build/Binaries/
       - name: Test
-        run: python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
+        run: |
+          python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
+          python3 tests/web_test.py /tmp/d/build/Binaries/dolphin-relay /tmp/d/build/Binaries/relay-test /tmp/web-tests
       - name: Make the package
         run: bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out
       - name: Upload to the release
