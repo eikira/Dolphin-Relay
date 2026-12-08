@@ -95,9 +95,11 @@ try:
           .startswith(b"HTTP/1.1 413"), "oversized request is refused")
     check(http("../relay.ini")[0] == 404, "no other files are served")
     check(http("api/action", b"nonsense", {"X-Dolphin-Relay": "1"})[0] == 400, "garbage is refused")
-    listening = subprocess.run(["ss", "-Hltn", f"sport = :{WEB}"], capture_output=True,
-                               text=True).stdout if shutil.which("ss") else "127.0.0.1"
-    check("127.0.0.1" in listening and "0.0.0.0" not in listening, "listens on this machine only")
+    # Column 4 of ss is the address listened on (column 5 always reads 0.0.0.0:*).
+    lines = subprocess.run(["ss", "-Hltn", f"sport = :{WEB}"], capture_output=True, text=True,
+                           check=True).stdout.splitlines()
+    local = [line.split()[3] for line in lines]
+    check(local == [f"127.0.0.1:{WEB}"], f"listens on this machine only {local}")
 
     check(act("close") == "" and not state()["open"], "close room")
     check(act("open", name="Server", port=80, listed=False) != "", "bad port is refused")
