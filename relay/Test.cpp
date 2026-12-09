@@ -8,6 +8,7 @@
 #include <memory>
 #include <thread>
 
+#include "Common/CommonPaths.h"
 #include "Common/FileUtil.h"
 #include "Common/NandPaths.h"
 #include "Common/SFMLHelper.h"
@@ -311,6 +312,10 @@ int main(int argc, char** argv)
           return players[1]->chat.find("Game changed to:") != std::string::npos;
         }),
         "Change Game is announced");
+
+  // All five test clients live in one process and share this folder. A real player has their own.
+  // Windows will not delete files that another client is writing, so clear it once, up front.
+  File::DeleteDirRecursively(File::GetUserPath(D_GCUSER_IDX) + GC_MEMCARD_NETPLAY DIR_SEP "Card A" DIR_SEP);
 
   Check(relay.Start().empty(), "second game starts");
   Check(Wait([&] { return players[4]->started > 1; }), "second start reaches the clients");
