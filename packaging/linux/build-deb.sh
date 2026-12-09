@@ -34,7 +34,7 @@ Package: dolphin-relay
 Version: $version
 Architecture: amd64
 Maintainer: Dolphin-Relay <noreply@example.invalid>
-Depends: libc6 (>= 2.38), libstdc++6, libqt6widgets6, qt6-qpa-plugins, libxcb-cursor0, libevdev2, libudev1, libxi6, libxrandr2, libx11-6, libegl1, libbz2-1.0, xdg-utils
+Depends: libc6 (>= 2.38), libstdc++6, libqt6widgets6, qt6-qpa-plugins, libxcb-cursor0, libevdev2, libudev1, libxi6, libxrandr2, libx11-6, libegl1, libbz2-1.0, xdg-utils, pkexec
 Recommends: thunar, gvfs, libglib2.0-bin, dbus
 Suggests: caddy
 Section: games

@@ -72,6 +72,17 @@ summary { cursor:pointer; color:var(--dim); }
   <form class="row" id="say"><input class="grow" id="message" placeholder="Message to all players" maxlength="200" autocomplete="off"><button>Send</button></form>
 </section>
 
+<section id="users-box" hidden>
+  <h2>Users of this page</h2>
+  <table><tbody id="users"></tbody></table>
+  <form class="row" id="adduser">
+    <input class="grow" id="u-name" placeholder="Name" maxlength="24" autocomplete="off" autocapitalize="none">
+    <input class="grow" id="u-password" type="password" placeholder="Password, 12+" autocomplete="new-password">
+    <button>Add user</button>
+  </form>
+  <div class="row dim">Users can do everything here except manage users. Adding an existing name changes its password.</div>
+</section>
+
 <section>
   <details>
     <summary>Room settings</summary>
@@ -101,8 +112,12 @@ async function post(url, body, type) {
   busy = true;
   try {
     const r = await fetch(url, {method: "POST", headers: {"X-Dolphin-Relay": "1", "Content-Type": type}, body});
-    const reply = await r.json();
-    note(reply.error || "");
+    if (!r.ok) {
+      note(await r.text());
+    } else {
+      const reply = await r.json();
+      note(reply.error || "");
+    }
   } catch (e) {
     note("The relay did not answer.");
   }
@@ -190,6 +205,21 @@ function render() {
     if (atEnd) log.scrollTop = log.scrollHeight;
   }
 
+  $("users-box").hidden = !s.admin;
+  const users = JSON.stringify(s.users);
+  if ($("users").dataset.key !== users) {
+    $("users").dataset.key = users;
+    $("users").replaceChildren(...s.users.map(name => {
+      const row = document.createElement("tr");
+      row.insertCell().textContent = name;
+      const remove = document.createElement("button");
+      remove.textContent = "Remove";
+      remove.onclick = () => { if (confirm("Remove user " + name + "?")) act("user_remove", {name}); };
+      row.insertCell().append(remove);
+      return row;
+    }));
+  }
+
   options($("s-region"), s.regions);
   if (!settingsLoaded || s.open) {
     $("s-name").value = s.settings.name;
@@ -207,6 +237,7 @@ function render() {
 async function refresh() {
   try {
     const r = await fetch("api/state");
+    if (r.status === 429) { note(await r.text()); throw new Error(); }
     if (!r.ok) throw new Error();
     state = await r.json();
     render();
@@ -216,6 +247,12 @@ async function refresh() {
   }
 }
 
+$("adduser").onsubmit = async e => {
+  e.preventDefault();
+  const name = $("u-name").value.trim(), password = $("u-password").value;
+  await act("user_add", {name, password});
+  if (state.users.some(u => u === name)) { $("u-name").value = ""; $("u-password").value = ""; }
+};
 $("games").onchange = () => { $("games").dataset.value = $("games").value; showSave(); };
 $("select").onclick = () => {
   if (!state.running || confirm("This stops the running game for everyone. Continue?")) act("select", {path: $("games").value});

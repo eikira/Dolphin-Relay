@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdio>
 #include <deque>
+#include <iostream>
 #include <filesystem>
 #include <memory>
 #include <string_view>
@@ -50,6 +51,7 @@
 #include "Common/Version.h"
 #include "DiscIO/Enums.h"
 #include "DolphinRelay/RelayCore.h"
+#include "DolphinRelay/Users.h"
 #include "DolphinRelay/Web.h"
 #include "DolphinRelay/WebPage.h"
 #include "UICommon/NetPlayIndex.h"
@@ -91,11 +93,25 @@ protected:
   }
 };
 
+static QString DefaultDataDir()
+{
+#ifdef _WIN32
+  return QDir::homePath() + QStringLiteral("/Dolphin-Relay");
+#else
+  return QDir::homePath() + QStringLiteral("/relay");
+#endif
+}
+
+static QString UsersFile(const QString& data_dir)
+{
+  return data_dir + QStringLiteral("/web-users.json");
+}
+
 class Window final : public QWidget
 {
 public:
   Window(const QString& data_dir, bool headless)
-      : m_data_dir(data_dir), m_headless(headless),
+      : m_data_dir(data_dir), m_headless(headless), m_users(UsersFile(data_dir)),
         m_settings(data_dir + QStringLiteral("/relay.ini"), QSettings::IniFormat)
   {
     BuildUi();
@@ -127,7 +143,8 @@ public:
   // The control page. Listens on this machine only.
   bool StartWeb(u16 port)
   {
-    if (!m_web.Listen(port, [this](const Relay::WebRequest& r) { return HandleWeb(r); }))
+    if (!m_web.Listen(port, [this](Relay::WebRequest& r) { return Login(r); },
+                      [this](const Relay::WebRequest& r) { return HandleWeb(r); }))
     {
       Log(QStringLiteral("Web control: port %1 is not available.").arg(port));
       return false;
@@ -672,6 +689,26 @@ private:
 
   // --- control page -------------------------------------------------------
 
+  int Login(Relay::WebRequest& request)
+  {
+    // The web server in front (Caddy) tells who is connecting; the last entry is its own.
+    std::string address = request.headers["x-forwarded-for"];
+    if (const auto comma = address.rfind(','); comma != std::string::npos)
+      address = address.substr(address.find_first_not_of(' ', comma + 1));
+
+    QString name;
+    bool admin = false;
+    const auto result =
+        m_users.Check(request.headers["authorization"], address, &name, &admin);
+    if (result == Relay::Users::Result::LockedOut)
+      return 429;
+    if (result != Relay::Users::Result::Ok)
+      return 401;
+    request.user = name.toStdString();
+    request.admin = admin;
+    return 200;
+  }
+
   static Relay::WebResponse Reply(const QString& error = {})
   {
     QJsonObject reply;
@@ -685,13 +722,13 @@ private:
     if (request.method == "GET" && (request.path == "/" || request.path == "/index.html"))
       return {200, "text/html; charset=utf-8", std::string(WEB_PAGE, sizeof(WEB_PAGE))};
     if (request.method == "GET" && request.path == "/api/state")
-      return {200, "application/json", State()};
+      return {200, "application/json", State(request)};
     if (request.method == "POST" && request.path == "/api/action")
     {
       const QJsonDocument json = QJsonDocument::fromJson(QByteArray::fromStdString(request.body));
       if (!json.isObject())
         return {400, "text/plain", "bad request"};
-      const QString error = Action(json.object());
+      const QString error = Action(request, json.object());
       Refresh();
       return Reply(error);
     }
@@ -701,12 +738,15 @@ private:
       const auto name = request.query.find("name");
       if (game == request.query.end() || name == request.query.end())
         return {400, "text/plain", "bad request"};
-      return Reply(UploadSave(Q(game->second), Q(name->second), request.body));
+      const QString error = UploadSave(Q(game->second), Q(name->second), request.body);
+      if (error.isEmpty())
+        Log(QStringLiteral("(web) %1 uploaded a save").arg(Q(request.user)));
+      return Reply(error);
     }
     return {404, "text/plain", "not found"};
   }
 
-  std::string State()
+  std::string State(const Relay::WebRequest& request)
   {
     const bool open = m_core->IsOpen();
     auto* server = m_core->Server();
@@ -776,6 +816,11 @@ private:
       regions.append(QJsonArray{m_region->itemData(i).toString(), m_region->itemText(i)});
     s[QStringLiteral("regions")] = regions;
 
+    s[QStringLiteral("me")] = Q(request.user);
+    s[QStringLiteral("admin")] = request.admin;
+    s[QStringLiteral("users")] =
+        request.admin ? QJsonArray::fromStringList(m_users.Players()) : QJsonArray();
+
     QJsonArray log;
     for (const QString& line : m_recent)
       log.append(line);
@@ -794,16 +839,48 @@ private:
     return nullptr;
   }
 
-  QString Action(const QJsonObject& request)
+  // Says in the log (and for the big things also in the room chat) who did what.
+  void Announce(const Relay::WebRequest& who, const QString& what, bool chat)
+  {
+    const QString line = QStringLiteral("%1 %2").arg(Q(who.user), what);
+    Log(QStringLiteral("(web) ") + line);
+    if (chat && m_core->IsOpen())
+      m_core->Say(line.toStdString());
+  }
+
+  QString Action(const Relay::WebRequest& who, const QJsonObject& request)
   {
     const QString action = request[QStringLiteral("action")].toString();
+    if (action == QStringLiteral("user_add") || action == QStringLiteral("user_remove"))
+    {
+      if (!who.admin)
+        return QStringLiteral("Only the administrator can manage users.");
+      const QString name = request[QStringLiteral("name")].toString().trimmed();
+      const bool add = action == QStringLiteral("user_add");
+      const QString error =
+          add ? m_users.SetPlayer(name, request[QStringLiteral("password")].toString()) :
+                m_users.Remove(name);
+      if (error.isEmpty())
+      {
+        Announce(who, (add ? QStringLiteral("saved user %1") : QStringLiteral("removed user %1"))
+                          .arg(name),
+                 false);
+      }
+      return error;
+    }
     const bool open = m_core->IsOpen();
     auto* server = m_core->Server();
 
     if (action == QStringLiteral("start"))
-      return Q(m_core->Start());
+    {
+      const QString error = Q(m_core->Start());
+      if (error.isEmpty())
+        Announce(who, QStringLiteral("started the game"), true);
+      return error;
+    }
     if (action == QStringLiteral("stop"))
     {
+      Announce(who, QStringLiteral("stopped the game"), true);
       m_core->Stop();
       return {};
     }
@@ -819,13 +896,14 @@ private:
         return QStringLiteral("That game is not in the list. Press Rescan.");
       if (action == QStringLiteral("select"))
       {
+        Announce(who, QStringLiteral("changed the game"), true);
         UseGame(game);
         SaveSettings();
       }
       else
       {
         m_core->RemoveSave(*game);
-        Log(QStringLiteral("Save removed for %1").arg(Q(game->GetGameID())));
+        Announce(who, QStringLiteral("removed the save for %1").arg(Q(game->GetGameID())), false);
         FillGames();
       }
       return {};
@@ -854,7 +932,10 @@ private:
         for (const auto& player : server->GetRelayPlayers())
         {
           if (player.pid == pid)
+          {
+            Announce(who, QStringLiteral("removed %1").arg(Q(player.name)), true);
             server->KickPlayer(player.pid);
+          }
         }
       }
       return {};
@@ -885,6 +966,7 @@ private:
     }
     if (action == QStringLiteral("close"))
     {
+      Announce(who, QStringLiteral("closed the room"), false);
       m_core->CloseRoom();
       return {};
     }
@@ -907,6 +989,7 @@ private:
     }
     if (action == QStringLiteral("restart"))
     {
+      Announce(who, QStringLiteral("restarted the relay"), true);
       SaveSettings();
       m_restarting = true;
       // Give the answer time to reach the browser first.
@@ -1045,6 +1128,7 @@ private:
 
   QString m_data_dir;
   bool m_headless;
+  Relay::Users m_users;
   QString m_games_dir;
   QSettings m_settings;
   QFile m_log_file;
@@ -1067,8 +1151,33 @@ private:
   std::array<std::array<QComboBox*, 4>, 2> m_ports{};
 };
 
+// --set-admin <name>: stores the web page's administrator; the password comes from standard input,
+// so it never appears in the process list.
+static int SetAdmin(int argc, char* argv[])
+{
+  QCoreApplication app(argc, argv);
+  const QStringList args = app.arguments();
+  const int at = args.indexOf(QStringLiteral("--set-admin"));
+  const int data = args.indexOf(QStringLiteral("--data"));
+  const QString data_dir = data >= 0 && data + 1 < args.size() ? args[data + 1] : DefaultDataDir();
+  std::string password;
+  std::getline(std::cin, password);
+  Relay::Users users(UsersFile(data_dir));
+  const QString error = users.SetAdmin(at + 1 < args.size() ? args[at + 1] : QString(),
+                                       QString::fromStdString(password));
+  if (!error.isEmpty())
+    std::fprintf(stderr, "%s\n", error.toUtf8().constData());
+  return error.isEmpty() ? 0 : 1;
+}
+
 int main(int argc, char* argv[])
 {
+  for (int i = 1; i < argc; ++i)
+  {
+    if (std::string_view(argv[i]) == "--set-admin")
+      return SetAdmin(argc, argv);
+  }
+
   // --headless: no window at all, controlled through the web page.
   bool headless = false;
 #ifndef _WIN32
@@ -1089,11 +1198,7 @@ int main(int argc, char* argv[])
       "QLabel#status { font-weight: bold; }"));
 
   const QStringList args = app.arguments();
-#ifdef _WIN32
-  QString data_dir = QDir::homePath() + QStringLiteral("/Dolphin-Relay");
-#else
-  QString data_dir = QDir::homePath() + QStringLiteral("/relay");
-#endif
+  QString data_dir = DefaultDataDir();
   if (const int i = args.indexOf(QStringLiteral("--data")); i >= 0 && i + 1 < args.size())
     data_dir = args[i + 1];
   QDir().mkpath(data_dir);

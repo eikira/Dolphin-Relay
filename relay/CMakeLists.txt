@@ -21,7 +21,7 @@ add_custom_command(
           -P "${CMAKE_CURRENT_SOURCE_DIR}/embed.cmake"
   DEPENDS web/index.html embed.cmake)
 
-add_executable(dolphin-relay Main.cpp HostStubs.cpp Web.cpp
+add_executable(dolphin-relay Main.cpp HostStubs.cpp Web.cpp Users.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/DolphinRelay/WebPage.h")
 target_include_directories(dolphin-relay PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(dolphin-relay PRIVATE RELAY_VERSION="${RELAY_VERSION}")

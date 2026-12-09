@@ -73,13 +73,18 @@ static long long ContentLength(const std::string& head)
 static std::string Render(const WebResponse& response)
 {
   const char* reason = response.status == 200 ? "OK" :
+                       response.status == 401 ? "Unauthorized" :
+                       response.status == 429 ? "Too Many Requests" :
                        response.status == 403 ? "Forbidden" :
                        response.status == 404 ? "Not Found" :
                        response.status == 413 ? "Too Large" :
                                                 "Bad Request";
   std::ostringstream out;
   out << "HTTP/1.1 " << response.status << ' ' << reason << "\r\n"
-      << "Content-Type: " << response.type << "\r\n"
+      << "Content-Type: " << response.type << "\r\n";
+  if (response.status == 401)
+    out << "WWW-Authenticate: Basic realm=\"Dolphin-Relay\", charset=\"UTF-8\"\r\n";
+  out
       << "Content-Length: " << response.body.size() << "\r\n"
       << "Connection: close\r\n"
       << "Cache-Control: no-store\r\n"
@@ -119,8 +124,9 @@ WebServer::~WebServer()
   Close(m_listener);
 }
 
-bool WebServer::Listen(unsigned short port, Handler handler)
+bool WebServer::Listen(unsigned short port, Login login, Handler handler)
 {
+  m_login = std::move(login);
   m_handler = std::move(handler);
   m_port = port;
 
@@ -154,7 +160,7 @@ void WebServer::Poll()
       break;
     enet_socket_set_option(socket, ENET_SOCKOPT_NONBLOCK, 1);
     m_connections.push_back(
-        {static_cast<Socket>(socket), {}, {}, 0, std::chrono::steady_clock::now()});
+        {static_cast<Socket>(socket), {}, {}, 0, std::chrono::steady_clock::now(), {}});
   }
   std::erase_if(m_connections, [this](Connection& c) {
     if (Serve(c))
@@ -194,13 +200,39 @@ bool WebServer::Serve(Connection& c)
     const std::string head = c.in.substr(0, end + 2);
     const long long length = ContentLength(head);
     if (length < 0)
+    {
       c.out = Render({400, "text/plain", "bad length"});
+    }
     else if (static_cast<unsigned long long>(length) > MAX_BODY)
+    {
       c.out = Render({413, "text/plain", "too large"});
-    else if (c.in.size() - end - 4 < static_cast<std::size_t>(length))
-      return true;  // wait for the rest
+    }
     else
-      c.out = Render(Handle(head, c.in.substr(end + 4, static_cast<std::size_t>(length))));
+    {
+      // Refuse strangers before accepting anything they want to send.
+      if (!c.request)
+      {
+        WebRequest request;
+        if (const int status = Admit(head, request); status != 200)
+        {
+          const char* why = status == 401 ? "Log in. (After an update run setup-web.sh once.)" :
+                            status == 429 ? "Too many wrong passwords. Try again in 10 minutes." :
+                                            "forbidden";
+          c.out = Render({status, "text/plain", why});
+        }
+        else
+        {
+          c.request = std::move(request);
+        }
+      }
+      if (c.request)
+      {
+        if (c.in.size() - end - 4 < static_cast<std::size_t>(length))
+          return true;  // wait for the rest
+        c.request->body = c.in.substr(end + 4, static_cast<std::size_t>(length));
+        c.out = Render(m_handler(*c.request));
+      }
+    }
     c.in.clear();
   }
 
@@ -219,11 +251,8 @@ bool WebServer::Serve(Connection& c)
   return false;
 }
 
-WebResponse WebServer::Handle(const std::string& head, std::string body) const
+int WebServer::Admit(const std::string& head, WebRequest& request) const
 {
-  WebRequest request;
-  request.body = std::move(body);
-
   std::istringstream lines(head);
   std::string line;
   std::getline(lines, line);
@@ -242,7 +271,7 @@ WebResponse WebServer::Handle(const std::string& head, std::string body) const
   const std::string& host = request.headers["host"];
   const std::string port = ":" + std::to_string(m_port);
   if (host != "127.0.0.1" + port && host != "localhost" + port)
-    return {403, "text/plain", "wrong host"};
+    return 403;
 
   const auto question = target.find('?');
   request.path = target.substr(0, question);
@@ -260,8 +289,8 @@ WebResponse WebServer::Handle(const std::string& head, std::string body) const
 
   // Changing anything needs a header that other web sites cannot send without permission.
   if (request.method == "POST" && request.headers["x-dolphin-relay"] != "1")
-    return {403, "text/plain", "forbidden"};
+    return 403;
 
-  return m_handler(request);
+  return m_login(request);
 }
 }  // namespace Relay

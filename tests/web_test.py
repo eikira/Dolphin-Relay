@@ -1,5 +1,6 @@
 """Drives a windowless relay through its control page, with Dolphin's own client as players.
 Usage: web_test.py <dolphin-relay> <relay-test> <folder>      (Linux only)"""
+import base64
 import json
 import os
 import pathlib
@@ -30,8 +31,19 @@ def check(ok, what):
     print("PASS " if ok else "FAIL ", what, flush=True)
 
 
-def http(path, body=None, headers=None):
-    request = urllib.request.Request(base + path, data=body, headers=headers or {})
+ADMIN = ("Boss", "admin-password-123")
+FRIEND = ("ben", "friend-password-123")
+
+
+def basic(user):
+    return {"Authorization": "Basic " + base64.b64encode(":".join(user).encode()).decode()}
+
+
+def http(path, body=None, headers=None, user=ADMIN, address=None):
+    headers = dict(headers or {}, **(basic(user) if user else {}))
+    if address:
+        headers["X-Forwarded-For"] = address
+    request = urllib.request.Request(base + path, data=body, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=30) as reply:
             return reply.status, reply.read()
@@ -39,13 +51,13 @@ def http(path, body=None, headers=None):
         return error.code, error.read()
 
 
-def state():
-    return json.loads(http("api/state")[1])
+def state(user=ADMIN):
+    return json.loads(http("api/state", user=user)[1])
 
 
-def act(action, **extra):
+def act(action, user=ADMIN, **extra):
     status, body = http("api/action", json.dumps(dict(action=action, **extra)).encode(),
-                        {"X-Dolphin-Relay": "1"})
+                        {"X-Dolphin-Relay": "1"}, user=user)
     assert status == 200, (status, body)
     return json.loads(body)["error"]
 
@@ -79,6 +91,8 @@ def start_relay():
                             env=environment)
 
 
+subprocess.run([relay, "--set-admin", ADMIN[0], "--data", home / "relay"], input=ADMIN[1] + "\n",
+               text=True, check=True, env=dict(os.environ, HOME=str(home)))
 server = start_relay()
 players = None
 try:
@@ -100,6 +114,44 @@ try:
                            check=True).stdout.splitlines()
     local = [line.split()[3] for line in lines]
     check(local == [f"127.0.0.1:{WEB}"], f"listens on this machine only {local}")
+
+    # --- logins
+    check(http("", user=None)[0] == 401 and http("api/state", user=None)[0] == 401,
+          "nothing without a login")
+    check(http("api/action", b'{"action":"close"}', {"X-Dolphin-Relay": "1"}, user=None)[0] == 401
+          and state()["open"], "no actions without a login")
+    check(raw(f"POST /api/save HTTP/1.1\r\nHost: 127.0.0.1:{WEB}\r\nX-Dolphin-Relay: 1\r\n"
+              "Content-Length: 9000000\r\n\r\n".encode()).startswith(b"HTTP/1.1 401"),
+          "a stranger's upload is refused before it is received")
+    users_file = home / "relay" / "web-users.json"
+    check(ADMIN[1] not in users_file.read_text() and users_file.stat().st_mode & 0o077 == 0,
+          "password not stored readable, file private")
+    check(state()["admin"] and state()["me"] == "Boss", "administrator logs in")
+    check(http("api/state", user=("boss", ADMIN[1]))[0] == 200, "user name ignores upper case")
+    check(act("user_add", name=FRIEND[0], password="short") != "", "short password is refused")
+    check(act("user_add", name="bad name!", password=FRIEND[1]) != "", "odd user name is refused")
+    check(act("user_add", name="boss", password=FRIEND[1]) != "",
+          "adding a user cannot overwrite the administrator")
+    check(act("user_add", name=FRIEND[0], password=FRIEND[1]) == ""
+          and state()["users"] == ["ben"], "add a user")
+    friend = state(FRIEND)
+    check(not friend["admin"] and friend["users"] == [], "user sees no user list")
+    check(act("user_add", FRIEND, name="eve", password="x" * 12) != ""
+          and act("user_remove", FRIEND, name="boss") != "" and state()["users"] == ["ben"],
+          "user cannot manage users")
+    check(act("user_remove", name="Boss") != "", "administrator cannot be removed")
+    check(act("lock", FRIEND, value=True) == "" and state()["locked"], "user can control the room")
+    act("lock", value=False)
+
+    statuses = [http("api/state", user=("ben", "wrong-password-1"), address="203.0.113.9")[0]
+                for _ in range(6)]
+    check(statuses == [401] * 5 + [429], f"locked out after five wrong passwords {statuses}")
+    check(http("api/state", user=FRIEND, address="203.0.113.9")[0] == 429,
+          "locked address stays locked")
+    check(http("api/state", user=FRIEND, address="198.51.100.4")[0] == 200
+          and http("api/state")[0] == 200, "others are not affected")
+    check(http("api/state", user=FRIEND, address="198.51.100.4, 203.0.113.9")[0] == 429,
+          "a made-up address in front does not help")
 
     check(act("close") == "" and not state()["open"], "close room")
     check(act("open", name="Server", port=80, listed=False) != "", "bad port is refused")
@@ -144,7 +196,8 @@ try:
     check(error == "" and state()["running"], "start game " + error)
     time.sleep(1)
     check(act("assign", kind="pads", slot=0, pid=0) != "", "no controller changes during a game")
-    check(act("stop") == "" and wait(lambda: not state()["running"]), "stop game")
+    check(act("stop", FRIEND) == "" and wait(lambda: not state()["running"]), "user stops game")
+    check(any("ben stopped the game" in line for line in state()["log"]), "log says who did it")
     check(act("kick", pid=pids[-1]) == "" and wait(lambda: len(state()["players"]) == 3), "kick")
 
     act("restart")
@@ -152,6 +205,9 @@ try:
     server.wait(timeout=20)
     check(wait(lambda: state()["open"] and state()["settings"]["port"] == ROOM
                and state()["buffer"] == 8), "restart keeps the settings")
+    check(http("api/state", user=FRIEND)[0] == 200, "users are kept over a restart")
+    check(act("user_remove", name="ben") == "" and http("api/state", user=FRIEND)[0] == 401,
+          "removed user is out immediately")
 finally:
     if players:
         players.kill()

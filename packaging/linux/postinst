@@ -23,3 +23,10 @@ if [ "$1" = configure ] && id "$user" > /dev/null 2>&1; then
   runuser -u "$user" -- env HOME="$home" dbus-run-session -- \
     gio set -t string "$icon" metadata::xfce-exe-checksum "$sum" > /dev/null 2>&1 || true
 fi
+
+# Web control set up with version 0.3 needs its login stored once more.
+if grep -qs "basicauth" /etc/caddy/Caddyfile && grep -qs "Dolphin-Relay" /etc/caddy/Caddyfile; then
+  echo
+  echo "IMPORTANT: run  /opt/dolphin-relay/setup-web.sh  once (as root) to log in to the web page again."
+  echo
+fi

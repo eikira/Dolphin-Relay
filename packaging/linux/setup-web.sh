@@ -46,7 +46,7 @@ domain=${domain%/}
 resolved=$(getent ahostsv4 "$domain" | awk 'NR==1{print $1}')
 [ -n "$resolved" ] || fail "'$domain' has no address yet. Check the spelling and the No-IP client."
 
-read -rp "User name for the page [admin]: " login
+read -rp "Your (administrator) user name [admin]: " login
 login=${login:-admin}
 [[ "$login" =~ ^[A-Za-z0-9_.-]+$ ]] || fail "use letters and digits only for the user name."
 echo "Choose a password of at least 12 characters. Nothing shows while you type."
@@ -71,7 +71,10 @@ if command -v ss > /dev/null && ss -Hltnp '( sport = :80 or sport = :443 )' | gr
   fail "another program already uses port 80 or 443."
 fi
 
-hash=$(printf '%s\n' "$password" | caddy hash-password)
+# The relay checks the logins itself; it keeps only a salted hash of the password.
+printf '%s\n' "$password" |
+  runuser -u "$user" -- env HOME="$home" "$here/dolphin-relay" --set-admin "$login" ||
+  fail "the login could not be saved."
 unset password again
 
 if [ -f "$caddyfile" ] && ! grep -q "$marker" "$caddyfile"; then
@@ -80,12 +83,11 @@ fi
 cat > "$caddyfile" <<END
 $marker
 $domain {
-	basicauth {
-		$login $hash
+	request_body {
+		max_size 20MB
 	}
 	reverse_proxy 127.0.0.1:8080 {
 		header_up Host 127.0.0.1:8080
-		header_up -Authorization
 	}
 }
 END
@@ -109,11 +111,13 @@ systemctl restart dolphin-relay.service
 systemctl enable caddy
 systemctl restart caddy
 
+# Without a password the relay answers 401, which shows that it is up.
+answers() { [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/state)" = 401 ]; }
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  curl -fs -m 2 http://127.0.0.1:8080/api/state > /dev/null && break
+  answers && break
   sleep 1
 done
-curl -fs -m 2 http://127.0.0.1:8080/api/state > /dev/null ||
+answers ||
   fail "the relay does not answer. See: journalctl -u dolphin-relay -n 30 --no-pager"
 
 echo

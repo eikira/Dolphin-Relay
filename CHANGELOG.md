@@ -1,5 +1,11 @@
 # Changes
 
+## 0.4
+- Web control users: one administrator, plus users who can do everything except manage users
+- Lock-out after wrong passwords; the log and chat say who did what
+- The package now brings `pkexec`
+- After updating from 0.3 run `setup-web.sh` once
+
 ## 0.3
 - Web control page: run the relay without a window and control it from a browser
 - `setup-web.sh`: HTTPS and password with Caddy

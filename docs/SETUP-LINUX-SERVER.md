@@ -63,25 +63,31 @@ The desktop only listens inside the server (`-localhost yes`), so connect throug
 
 ## 4. Install the relay
 
-Download the `.deb` from **Releases** on your PC and copy it to `/home/dolphin/` with WinSCP. Then:
+1. On your PC, download the `.deb` file from **Releases**.
+2. With WinSCP, copy it to the folder `/home/dolphin/` on the server.
+3. In PuTTY, logged in as `root`, paste this (right-click pastes) and press Enter:
 
-```
-apt install -y /home/dolphin/dolphin-relay_*_amd64.deb
-```
+   ```
+   apt install -y /home/dolphin/dolphin-relay_*_amd64.deb
+   ```
 
-(If apt mentions that the download is performed unsandboxed, that is only a notice.)
-Close the relay first if it is running, then start it from the desktop icon. It also starts with the
-desktop. The same command updates it; games, saves and settings stay.
+That is all. It fetches everything the relay needs by itself. A note about an "unsandboxed"
+download is harmless. Start the relay with its desktop icon.
 
-### Without PuTTY: a right-click "Install package" entry (set up once)
+**Updating:** close the relay and do the same three steps. Games, saves and settings stay.
 
-On the remote desktop, in the file manager: **Edit > Configure custom actions > +**
+Double-clicking the `.deb` on a new server does nothing: Debian with XFCE has no tool for that.
 
-- Name: `Install package`
-- Command: `xfce4-terminal --hold -x pkexec apt install -y %f`
-- Appearance Conditions tab: File Pattern `*.deb`, tick only **Other Files**
+### Optional: install updates by right-click
 
-From then on: close the relay, right-click the downloaded `.deb`, **Install package**, enter the root
-password.
+Not needed for the relay. Only if you would rather not use PuTTY for updates; set it up once.
+
+1. In PuTTY: `apt install -y pkexec`
+2. On the remote desktop, in the file manager: **Edit > Configure custom actions > +**
+   - Name: `Install package`
+   - Command: `xfce4-terminal --hold -x pkexec apt install -y %f`
+   - Appearance Conditions tab: File Pattern `*.deb`, tick only **Other Files**
+
+After that: close the relay, right-click the `.deb`, **Install package**, enter the root password.
 
 The package also adds a rule so the "color managed device" password popup does not appear.
