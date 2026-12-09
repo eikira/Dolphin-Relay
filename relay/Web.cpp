@@ -330,6 +330,12 @@ bool WebServer::Serve(Connection& c)
       {
         c.out = Render({400, "text/plain", "bad length"});
       }
+      else if (static_cast<std::uint64_t>(length) > MAX_UPLOAD_BODY ||
+               (static_cast<std::uint64_t>(length) > MAX_BODY &&
+                head.rfind("POST /api/file", 0) != 0))
+      {
+        c.out = Render({413, "text/plain", "too large"});
+      }
       else
       {
         // Refuse strangers before accepting anything they want to send.
