@@ -84,7 +84,7 @@ cat > "$caddyfile" <<END
 $marker
 $domain {
 	request_body {
-		max_size 20MB
+		max_size 10GB
 	}
 	reverse_proxy 127.0.0.1:8080 {
 		header_up Host 127.0.0.1:8080
@@ -103,7 +103,7 @@ fi
 
 rm -f "$autostart"
 stop_desktop_relay
-install -d -o "$user" -g "$user" "$home/games"
+install -d -o "$user" -g "$user" "$home/Files"
 install -m 644 "$here/dolphin-relay.service" /etc/systemd/system/dolphin-relay.service
 systemctl daemon-reload
 systemctl enable dolphin-relay.service

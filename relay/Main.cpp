@@ -37,6 +37,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
+#include <QRandomGenerator>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -144,7 +145,10 @@ public:
   bool StartWeb(u16 port)
   {
     if (!m_web.Listen(port, [this](Relay::WebRequest& r) { return Login(r); },
-                      [this](const Relay::WebRequest& r) { return HandleWeb(r); }))
+                      [this](const Relay::WebRequest& r) { return HandleWeb(r); },
+                      [this](const Relay::WebRequest& r, std::uint64_t length) {
+                        return PrepareUpload(r, length);
+                      }))
     {
       Log(QStringLiteral("Web control: port %1 is not available.").arg(port));
       return false;
@@ -260,15 +264,15 @@ private:
 
     auto* middle = new QHBoxLayout;
 
-    // Games
-    auto* games = new QGroupBox(QStringLiteral("Games"));
+    // Files
+    auto* games = new QGroupBox(QStringLiteral("Files"));
     auto* games_layout = new QVBoxLayout(games);
     m_games = Table({QStringLiteral("File"), QStringLiteral("ID"), QStringLiteral("Save")});
     connect(m_games, &QTableWidget::cellDoubleClicked, this, [this] { SelectGame(); });
     games_layout->addWidget(m_games);
     auto* game_row = new QHBoxLayout;
     Button(QStringLiteral("Select Game"), game_row, [this] { SelectGame(); });
-    Button(QStringLiteral("Games Folder…"), game_row, [this] { ChooseGamesFolder(); });
+    Button(QStringLiteral("Files Folder…"), game_row, [this] { ChooseGamesFolder(); });
     Button(QStringLiteral("Rescan"), game_row, [this] { ScanGames(); });
     games_layout->addLayout(game_row);
     auto* save_row = new QHBoxLayout;
@@ -386,11 +390,11 @@ private:
   void LoadSettings()
   {
 #ifdef _WIN32
-    const QString default_games = m_data_dir + QStringLiteral("/games");
+    const QString default_files = m_data_dir + QStringLiteral("/Files");
 #else
-    const QString default_games = QDir::homePath() + QStringLiteral("/games");
+    const QString default_files = QDir::homePath() + QStringLiteral("/Files");
 #endif
-    m_games_dir = m_settings.value(QStringLiteral("games"), default_games).toString();
+    m_games_dir = m_settings.value(QStringLiteral("files"), default_files).toString();
     QDir().mkpath(m_games_dir);
     m_name->setText(m_settings.value(QStringLiteral("name"), QStringLiteral("Server")).toString());
     m_port->setValue(m_settings.value(QStringLiteral("port"), 2626).toInt());
@@ -408,7 +412,7 @@ private:
 
   void SaveSettings()
   {
-    m_settings.setValue(QStringLiteral("games"), m_games_dir);
+    m_settings.setValue(QStringLiteral("files"), m_games_dir);
     m_settings.setValue(QStringLiteral("name"), m_name->text());
     m_settings.setValue(QStringLiteral("port"), m_port->value());
     m_settings.setValue(QStringLiteral("listed"), m_listed->isChecked());
@@ -691,6 +695,10 @@ private:
 
   int Login(Relay::WebRequest& request)
   {
+    // Shareable file download links carry a secret 6-hour token instead of portal login.
+    if (request.method == "GET" && request.path == "/download")
+      return 200;
+
     // The web server in front (Caddy) tells who is connecting; the last entry is its own.
     std::string address = request.headers["x-forwarded-for"];
     if (const auto comma = address.rfind(','); comma != std::string::npos)
@@ -709,18 +717,93 @@ private:
     return 200;
   }
 
+  static Relay::WebResponse ReplyJson(QJsonObject reply)
+  {
+    return {200, "application/json",
+            QJsonDocument(reply).toJson(QJsonDocument::Compact).toStdString()};
+  }
+
   static Relay::WebResponse Reply(const QString& error = {})
   {
     QJsonObject reply;
     reply[QStringLiteral("error")] = error;
-    return {200, "application/json",
-            QJsonDocument(reply).toJson(QJsonDocument::Compact).toStdString()};
+    return ReplyJson(std::move(reply));
+  }
+
+  // Keeps only harmless ASCII filename characters, no folders or leading dots.
+  static QString SafeFileName(const QString& name, int max_len = 120)
+  {
+    QString safe;
+    for (const QChar c : name.section(u'/', -1).section(u'\\', -1).right(max_len))
+    {
+      const bool plain = c.unicode() < 128 && (c.isLetterOrNumber() || c == u'.' || c == u'-' ||
+                                               c == u'_' || c == u' ');
+      safe += plain ? c : QChar(u'_');
+    }
+    while (safe.startsWith(u'.'))
+      safe.remove(0, 1);
+    return safe.trimmed();
+  }
+
+  static std::string RandomTokenHex()
+  {
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string token;
+    token.reserve(64);
+    for (int i = 0; i < 8; ++i)
+    {
+      const quint32 word = QRandomGenerator::system()->generate();
+      for (int shift = 28; shift >= 0; shift -= 4)
+        token += hex[(word >> shift) & 0xF];
+    }
+    return token;
+  }
+
+  void PruneDownloadTokens()
+  {
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(m_download_tokens, [now](const auto& item) { return item.second.expires <= now; });
+  }
+
+  std::string PrepareUpload(const Relay::WebRequest& request, std::uint64_t length)
+  {
+    if (request.method != "POST" || request.path != "/api/file")
+      return {};
+    if (length > 10ULL * 1024 * 1024 * 1024)
+      return {};
+    const auto name = request.query.find("name");
+    if (name == request.query.end() || SafeFileName(Q(name->second)).isEmpty())
+      return {};
+    QDir().mkpath(m_games_dir);
+    const QString temp =
+        m_games_dir + QStringLiteral("/.upload-") + Q(RandomTokenHex()) + QStringLiteral(".tmp");
+    return temp.toStdString();
   }
 
   Relay::WebResponse HandleWeb(const Relay::WebRequest& request)
   {
     if (request.method == "GET" && (request.path == "/" || request.path == "/index.html"))
       return {200, "text/html; charset=utf-8", std::string(WEB_PAGE, sizeof(WEB_PAGE))};
+    if (request.method == "GET" && request.path == "/download")
+    {
+      PruneDownloadTokens();
+      const auto token = request.query.find("token");
+      if (token == request.query.end())
+        return {404, "text/plain; charset=utf-8", "This download link is invalid or has expired."};
+      const auto it = m_download_tokens.find(token->second);
+      if (it == m_download_tokens.end())
+        return {404, "text/plain; charset=utf-8", "This download link is invalid or has expired."};
+      const QFileInfo info(it->second.path);
+      if (!info.exists() || !info.isFile())
+        return {404, "text/plain; charset=utf-8", "This file is no longer available."};
+      Relay::WebResponse response;
+      response.status = 200;
+      response.type = "application/octet-stream";
+      response.file_path = it->second.path.toStdString();
+      response.download_name = it->second.name.toStdString();
+      response.file_size = static_cast<std::uint64_t>(info.size());
+      return response;
+    }
     if (request.method == "GET" && request.path == "/api/state")
       return {200, "application/json", State(request)};
     if (request.method == "POST" && request.path == "/api/action")
@@ -728,8 +811,20 @@ private:
       const QJsonDocument json = QJsonDocument::fromJson(QByteArray::fromStdString(request.body));
       if (!json.isObject())
         return {400, "text/plain", "bad request"};
-      const QString error = Action(request, json.object());
+      QJsonObject extra;
+      const QString error = Action(request, json.object(), &extra);
       Refresh();
+      extra[QStringLiteral("error")] = error;
+      return ReplyJson(std::move(extra));
+    }
+    if (request.method == "POST" && request.path == "/api/file")
+    {
+      const auto name = request.query.find("name");
+      if (name == request.query.end())
+        return {400, "text/plain", "bad request"};
+      const QString error = FinishUploadFile(request, Q(name->second));
+      if (error.isEmpty())
+        Refresh();
       return Reply(error);
     }
     if (request.method == "POST" && request.path == "/api/save")
@@ -774,6 +869,30 @@ private:
       games.append(g);
     }
     s[QStringLiteral("games")] = games;
+
+    QJsonArray files;
+    const QFileInfoList entries =
+        QDir(m_games_dir)
+            .entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase);
+    for (const QFileInfo& info : entries)
+    {
+      const QString fname = info.fileName();
+      if (fname.startsWith(QStringLiteral(".upload-")) && fname.endsWith(QStringLiteral(".tmp")))
+        continue;
+      const QString fpath = info.absoluteFilePath();
+      const auto game = ListedGameByCanonical(info.canonicalFilePath());
+      QJsonObject f;
+      f[QStringLiteral("path")] = game ? Q(game->GetFilePath()) : fpath;
+      f[QStringLiteral("name")] = fname;
+      f[QStringLiteral("size")] = static_cast<qint64>(info.size());
+      f[QStringLiteral("is_game")] = static_cast<bool>(game);
+      f[QStringLiteral("id")] = game ? Q(game->GetGameID()) : QString();
+      f[QStringLiteral("save")] = game && m_core->HasSave(*game);
+      f[QStringLiteral("current")] =
+          game && current && current->GetFilePath() == game->GetFilePath();
+      files.append(f);
+    }
+    s[QStringLiteral("files")] = files;
 
     QJsonArray players;
     if (open)
@@ -828,7 +947,7 @@ private:
     return QJsonDocument(s).toJson(QJsonDocument::Compact).toStdString();
   }
 
-  // Only games found in the games folder can be named by the page.
+  // Only games found in the Files folder can be named by the page.
   std::shared_ptr<const UICommon::GameFile> ListedGame(const QString& path) const
   {
     for (const auto& game : m_list)
@@ -837,6 +956,35 @@ private:
         return game;
     }
     return nullptr;
+  }
+
+  std::shared_ptr<const UICommon::GameFile> ListedGameByCanonical(const QString& canonical) const
+  {
+    if (canonical.isEmpty())
+      return nullptr;
+    for (const auto& game : m_list)
+    {
+      if (QFileInfo(Q(game->GetFilePath())).canonicalFilePath() == canonical)
+        return game;
+    }
+    return nullptr;
+  }
+
+  // Only regular files directly inside m_games_dir can be accessed or deleted.
+  QFileInfo ListedFile(const QString& path) const
+  {
+    if (path.isEmpty())
+      return {};
+    const QFileInfo info(path);
+    const QString root = QDir(m_games_dir).canonicalPath();
+    if (root.isEmpty() || !info.exists() || !info.isFile())
+      return {};
+    if (info.dir().canonicalPath() != root)
+      return {};
+    const QString fname = info.fileName();
+    if (fname.startsWith(QStringLiteral(".upload-")) && fname.endsWith(QStringLiteral(".tmp")))
+      return {};
+    return info;
   }
 
   // Says in the log (and for the big things also in the room chat) who did what.
@@ -848,7 +996,8 @@ private:
       m_core->Say(line.toStdString());
   }
 
-  QString Action(const Relay::WebRequest& who, const QJsonObject& request)
+  QString Action(const Relay::WebRequest& who, const QJsonObject& request,
+                 QJsonObject* extra = nullptr)
   {
     const QString action = request[QStringLiteral("action")].toString();
     if (action == QStringLiteral("user_add") || action == QStringLiteral("user_remove"))
@@ -886,6 +1035,46 @@ private:
     }
     if (action == QStringLiteral("rescan"))
     {
+      ScanGames();
+      return {};
+    }
+    if (action == QStringLiteral("create_link"))
+    {
+      const QFileInfo info = ListedFile(request[QStringLiteral("path")].toString());
+      if (!info.exists())
+        return QStringLiteral("That file is not in the list. Press Rescan.");
+      PruneDownloadTokens();
+      const std::string token = RandomTokenHex();
+      const auto expires = std::chrono::steady_clock::now() + std::chrono::hours{6};
+      m_download_tokens[token] = {info.canonicalFilePath(), info.fileName(), expires};
+      Announce(who, QStringLiteral("created a 6-hour download link for %1").arg(info.fileName()),
+               false);
+      if (extra)
+      {
+        (*extra)[QStringLiteral("url")] = QStringLiteral("/download?token=") + Q(token);
+        (*extra)[QStringLiteral("expires_in")] = 6 * 3600;
+      }
+      return {};
+    }
+    if (action == QStringLiteral("delete_file"))
+    {
+      const QFileInfo info = ListedFile(request[QStringLiteral("path")].toString());
+      if (!info.exists())
+        return QStringLiteral("That file is not in the list. Press Rescan.");
+      const auto current = m_core->Game();
+      if (current &&
+          QFileInfo(Q(current->GetFilePath())).canonicalFilePath() == info.canonicalFilePath() &&
+          open && (server->IsGameRunning() || server->IsStartPending()))
+      {
+        return QStringLiteral("Stop the running game before deleting this file.");
+      }
+      const QString canonical = info.canonicalFilePath();
+      const QString fname = info.fileName();
+      if (!QFile::remove(info.absoluteFilePath()))
+        return QStringLiteral("The file could not be deleted.");
+      std::erase_if(m_download_tokens,
+                    [&canonical](const auto& item) { return item.second.path == canonical; });
+      Announce(who, QStringLiteral("deleted %1").arg(fname), false);
       ScanGames();
       return {};
     }
@@ -999,22 +1188,57 @@ private:
     return QStringLiteral("Unknown action.");
   }
 
+  QString FinishUploadFile(const Relay::WebRequest& request, const QString& name)
+  {
+    const QString safe = SafeFileName(name);
+    const QString temp_path = Q(request.body_file);
+    auto remove_temp = [&] {
+      if (!temp_path.isEmpty())
+        QFile::remove(temp_path);
+    };
+    if (safe.isEmpty())
+    {
+      remove_temp();
+      return QStringLiteral("Choose a valid file name.");
+    }
+    const QString dest = m_games_dir + QStringLiteral("/") + safe;
+    if (temp_path.isEmpty())
+    {
+      QDir().mkpath(m_games_dir);
+      QFile file(dest);
+      if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+          file.write(request.body.data(), static_cast<qint64>(request.body.size())) !=
+              static_cast<qint64>(request.body.size()))
+      {
+        return QStringLiteral("The server could not store the file.");
+      }
+      file.close();
+    }
+    else
+    {
+      if (QFileInfo::exists(dest) && !QFile::remove(dest))
+      {
+        remove_temp();
+        return QStringLiteral("The existing file could not be replaced.");
+      }
+      if (!QFile::rename(temp_path, dest))
+      {
+        remove_temp();
+        return QStringLiteral("The server could not store the file.");
+      }
+    }
+    Announce(request, QStringLiteral("uploaded %1").arg(safe), false);
+    ScanGames();
+    return {};
+  }
+
   QString UploadSave(const QString& game_path, const QString& name, const std::string& bytes)
   {
     const auto game = ListedGame(game_path);
     if (!game)
       return QStringLiteral("That game is not in the list. Press Rescan.");
 
-    // The name comes from outside: keep only harmless characters, no folders.
-    QString safe;
-    for (const QChar c : name.section(u'/', -1).section(u'\\', -1).right(80))
-    {
-      const bool plain = c.unicode() < 128 && (c.isLetterOrNumber() || c == u'.' || c == u'-' ||
-                                               c == u'_' || c == u' ');
-      safe += plain ? c : QChar(u'_');
-    }
-    while (safe.startsWith(u'.'))
-      safe.remove(0, 1);
+    const QString safe = SafeFileName(name, 80);
     if (!safe.endsWith(QStringLiteral(".gci"), Qt::CaseInsensitive) &&
         !safe.endsWith(QStringLiteral(".bin"), Qt::CaseInsensitive))
     {
@@ -1124,6 +1348,13 @@ private:
     }
   }
 
+  struct DownloadToken
+  {
+    QString path;
+    QString name;
+    std::chrono::steady_clock::time_point expires;
+  };
+
   static inline Window* s_instance = nullptr;
 
   QString m_data_dir;
@@ -1135,6 +1366,7 @@ private:
   QTimer m_timer;
   QTimer m_web_timer;
   Relay::WebServer m_web;
+  std::map<std::string, DownloadToken> m_download_tokens;
   std::deque<QString> m_recent;
   bool m_restarting = false;
   std::unique_ptr<Relay::Core> m_core;

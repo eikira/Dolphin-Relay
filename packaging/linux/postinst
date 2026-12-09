@@ -5,7 +5,7 @@ user=dolphin
 if [ "$1" = configure ] && id "$user" > /dev/null 2>&1; then
   home=$(getent passwd "$user" | cut -d: -f6)
   entry=/usr/share/applications/dolphin-relay.desktop
-  for dir in "$home/games" "$home/Desktop" "$home/.config" "$home/.config/autostart"; do
+  for dir in "$home/Files" "$home/Desktop" "$home/.config" "$home/.config/autostart"; do
     [ -d "$dir" ] || install -d -o "$user" -g "$user" "$dir"
   done
   install -o "$user" -g "$user" -m 755 "$entry" "$home/Desktop/dolphin-relay.desktop"

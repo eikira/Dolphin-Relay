@@ -18,7 +18,7 @@ relay, tester = (pathlib.Path(a).resolve() for a in sys.argv[1:3])
 work = pathlib.Path(sys.argv[3]).resolve()
 shutil.rmtree(work, ignore_errors=True)
 home = work / "home"
-subprocess.run([sys.executable, here / "make_test_games.py", home / "games"], check=True)
+subprocess.run([sys.executable, here / "make_test_games.py", home / "Files"], check=True)
 
 WEB, ROOM = 18080, 26263
 base = f"http://127.0.0.1:{WEB}/"
@@ -55,11 +55,20 @@ def state(user=ADMIN):
     return json.loads(http("api/state", user=user)[1])
 
 
-def act(action, user=ADMIN, **extra):
+def act_reply(action, user=ADMIN, **extra):
     status, body = http("api/action", json.dumps(dict(action=action, **extra)).encode(),
                         {"X-Dolphin-Relay": "1"}, user=user)
     assert status == 200, (status, body)
-    return json.loads(body)["error"]
+    return json.loads(body)
+
+
+def act(action, user=ADMIN, **extra):
+    return act_reply(action, user=user, **extra)["error"]
+
+
+def upload_file(name, data, user=ADMIN):
+    query = urllib.parse.urlencode({"name": name})
+    return json.loads(http("api/file?" + query, data, {"X-Dolphin-Relay": "1"}, user=user)[1])["error"]
 
 
 def upload(game, name, data):
@@ -175,6 +184,22 @@ try:
     check(next(g for g in state()["games"] if g["path"] == gc)["save"], "save is shown")
     check(act("remove_save", path=gc) == ""
           and not list((home / "relay" / "saves").rglob("*.gci")), "remove save")
+
+    # --- files upload, 6h download link without login, and delete
+    payload = b"hello dolphin relay file\n" * 100
+    check(upload_file("../notes.txt", payload) == "", "upload arbitrary file")
+    notes = next((f for f in state()["files"] if f["name"] == "notes.txt"), None)
+    check(notes is not None and not notes["is_game"], "non-game file is listed")
+    link = act_reply("create_link", FRIEND, path=notes["path"])
+    check(link["error"] == "" and link.get("url", "").startswith("/download?token="),
+          "user can create download link")
+    dl_status, dl_body = http(link["url"].lstrip("/"), user=None)
+    check(dl_status == 200 and dl_body == payload, "download link works without portal login")
+    check(http("download?token=invalid", user=None)[0] == 404, "invalid download token is refused")
+    check(act("delete_file", path=notes["path"]) == ""
+          and not (home / "Files" / "notes.txt").exists(), "delete file")
+    check(http(link["url"].lstrip("/"), user=None)[0] == 404,
+          "deleted file link is no longer valid")
 
     players = subprocess.Popen([tester, work / "players", gc, "demo", str(ROOM), "40"],
                                stdout=subprocess.DEVNULL)

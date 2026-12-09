@@ -44,11 +44,14 @@ summary { cursor:pointer; color:var(--dim); }
 </section>
 
 <section>
-  <h2>Game</h2>
+  <h2>Files</h2>
   <div class="big" id="current">–</div>
-  <div class="row"><select id="games" class="grow" aria-label="Games"></select><button id="select">Select</button><button id="rescan">Rescan</button></div>
+  <div class="row"><select id="games" class="grow" aria-label="Files"></select><button id="select">Select</button><button id="rescan">Rescan</button></div>
   <div class="row"><button class="main grow" id="start">▶ Start game</button><button class="grow" id="stop">■ Stop game</button></div>
+  <div class="row"><button id="upload-file">Upload file…</button><button id="delete-file">Delete file</button><button id="make-link">6h download link</button><span class="grow dim" id="upload-status"></span></div>
+  <div class="row" id="link-row" hidden><input id="link-url" class="grow" readonly aria-label="Download link"><button id="copy-link">Copy link</button></div>
   <div class="row"><span class="grow dim" id="saveinfo"></span><button id="upload">Upload save…</button><button id="remove">Remove save</button></div>
+  <input type="file" id="file-upload" hidden>
   <input type="file" id="file" accept=".bin,.gci" hidden>
 </section>
 
@@ -110,12 +113,13 @@ function note(text) {
 
 async function post(url, body, type) {
   busy = true;
+  let reply = null;
   try {
     const r = await fetch(url, {method: "POST", headers: {"X-Dolphin-Relay": "1", "Content-Type": type}, body});
     if (!r.ok) {
       note(await r.text());
     } else {
-      const reply = await r.json();
+      reply = await r.json();
       note(reply.error || "");
     }
   } catch (e) {
@@ -123,8 +127,47 @@ async function post(url, body, type) {
   }
   busy = false;
   await refresh();
+  return reply;
 }
 const act = (action, extra) => post("api/action", JSON.stringify(Object.assign({action}, extra)), "application/json");
+
+function uploadLargeFile(url, file) {
+  return new Promise(resolve => {
+    busy = true;
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.setRequestHeader("X-Dolphin-Relay", "1");
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = e => {
+      if (e.lengthComputable)
+        $("upload-status").textContent = "Uploading " + file.name + "… " + Math.round(e.loaded * 100 / e.total) + "%";
+    };
+    xhr.onload = async () => {
+      $("upload-status").textContent = "";
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const reply = JSON.parse(xhr.responseText);
+          note(reply.error || "");
+        } catch (e) {
+          note("");
+        }
+      } else {
+        note(xhr.responseText || "Upload failed.");
+      }
+      busy = false;
+      await refresh();
+      resolve();
+    };
+    xhr.onerror = async () => {
+      $("upload-status").textContent = "";
+      note("The relay did not answer.");
+      busy = false;
+      await refresh();
+      resolve();
+    };
+    xhr.send(file);
+  });
+}
 
 // Only rebuild a list when its content changed, so an open drop-down does not close.
 function options(select, items, value) {
@@ -137,7 +180,7 @@ function options(select, items, value) {
   if (value !== undefined && document.activeElement !== select) select.value = value;
 }
 
-function chosenGame() { return state.games.find(g => g.path === $("games").value); }
+function chosenFile() { return (state.files || state.games).find(f => f.path === $("games").value); }
 
 function ports(kind, box) {
   if (!box.childElementCount) {
@@ -156,11 +199,15 @@ function ports(kind, box) {
 }
 
 function showSave() {
-  const g = chosenGame();
-  $("saveinfo").textContent = !g ? "" : g.save ? "Server save for the chosen game: yes" : "Server save for the chosen game: none";
-  $("remove").disabled = !g || !g.save;
-  $("upload").disabled = !g;
-  $("select").disabled = !g;
+  const f = chosenFile();
+  const isGame = f && (f.is_game !== false);
+  $("saveinfo").textContent = !f ? "" : !isGame ? "Not a Dolphin game file (cannot be started)."
+      : f.save ? "Server save for the chosen game: yes" : "Server save for the chosen game: none";
+  $("remove").disabled = !isGame || !f.save;
+  $("upload").disabled = !isGame;
+  $("select").disabled = !isGame;
+  $("delete-file").disabled = !f;
+  $("make-link").disabled = !f;
 }
 
 function render() {
@@ -173,9 +220,10 @@ function render() {
   $("address").textContent = "Players connect to " + location.hostname + " port " + s.settings.port;
   $("current").textContent = s.game || "No game selected";
 
+  const list = s.files || s.games;
   const first = !$("games").dataset.key;
-  options($("games"), s.games.map(g => [g.path, g.name + " (" + g.id + ")"]));
-  const current = s.games.find(g => g.current);
+  options($("games"), list.map(f => [f.path, f.is_game === false ? f.name : f.name + " (" + f.id + ")"]));
+  const current = list.find(f => f.current);
   if (first && current) $("games").value = current.path;
   $("games").dataset.value = $("games").value;
   showSave();
@@ -272,6 +320,36 @@ $("copy").onclick = async () => {
   try { await navigator.clipboard.writeText(location.hostname); note(""); $("copy").textContent = "Copied"; }
   catch (e) { note("Copying is not possible here. The address is " + location.hostname); }
   setTimeout(() => $("copy").textContent = "Copy address", 2000);
+};
+$("upload-file").onclick = () => $("file-upload").click();
+$("file-upload").onchange = async () => {
+  const file = $("file-upload").files[0];
+  $("file-upload").value = "";
+  if (!file) return;
+  if (file.size > 10 * 1024 * 1024 * 1024) { note("File exceeds the 10 GB upload limit."); return; }
+  await uploadLargeFile("api/file?name=" + encodeURIComponent(file.name), file);
+};
+$("delete-file").onclick = () => {
+  const f = chosenFile();
+  if (f && confirm("Delete " + f.name + " from the server?")) {
+    $("link-row").hidden = true;
+    act("delete_file", {path: f.path});
+  }
+};
+$("make-link").onclick = async () => {
+  const f = chosenFile();
+  if (!f) return;
+  const reply = await act("create_link", {path: f.path});
+  if (reply && reply.url) {
+    $("link-url").value = location.origin + reply.url;
+    $("link-row").hidden = false;
+  }
+};
+$("copy-link").onclick = async () => {
+  const url = $("link-url").value;
+  try { await navigator.clipboard.writeText(url); note(""); $("copy-link").textContent = "Copied"; }
+  catch (e) { note("Copying is not possible here. Link: " + url); }
+  setTimeout(() => $("copy-link").textContent = "Copy link", 2000);
 };
 $("upload").onclick = () => $("file").click();
 $("file").onchange = async () => {
