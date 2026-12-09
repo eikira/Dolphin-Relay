@@ -1,0 +1,117 @@
+# Builds Dolphin-Relay and puts the installers on the Releases page.
+# It ONLY runs when someone presses "Run workflow". Uploading or changing files starts nothing.
+name: Build and release
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: "Build the Windows installer"
+        type: boolean
+        default: true
+      linux:
+        description: "Build the Linux (Debian 13) package"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Create the release page
+        id: release
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          dolphin=$(tr -d '[:space:]' < DOLPHIN_TAG)
+          tag="v${version}-dolphin-${dolphin}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if ! gh release view "$tag" > /dev/null 2>&1; then
+            gh release create "$tag" --prerelease --target "$GITHUB_SHA" \
+              --title "Dolphin-Relay $version (for Dolphin $dolphin)" \
+              --notes "Players need Dolphin $dolphin. Setup guides are in the docs folder."
+          fi
+
+  windows:
+    if: inputs.windows
+    needs: prepare
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get Dolphin and add the relay
+        run: python prepare.py C:\d
+      - name: Build
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cmake -S C:\d -B C:\d\build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DENABLE_QT=OFF -DENABLE_NOGUI=OFF -DENABLE_CLI_TOOL=OFF -DENABLE_TESTS=OFF -DENCODE_FRAMEDUMPS=OFF -DENABLE_AUTOUPDATE=OFF -DUSE_DISCORD_PRESENCE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENABLE_ANALYTICS=OFF || exit /b 1
+          cmake --build C:\d\build --target dolphin-relay relay-test || exit /b 1
+          mkdir C:\stage
+          xcopy /e /i /y C:\d\build\Binaries C:\stage > nul || exit /b 1
+          if exist C:\stage\Sys rmdir /s /q C:\stage\Sys
+          xcopy /e /i /y C:\d\Data\Sys C:\stage\Sys > nul || exit /b 1
+          xcopy /e /i /y C:\d\Data\Sys C:\d\build\Binaries\Sys > nul || exit /b 1
+          del /q C:\stage\relay-test.* C:\stage\*.pdb C:\stage\*.lib C:\stage\*.exp C:\stage\*.ilk 2> nul
+          for /d %%d in ("%VCToolsRedistDir%x64\Microsoft.VC*.CRT") do copy /y "%%d\*.dll" C:\stage\ > nul
+          copy /y LICENSE C:\stage\LICENSE.txt > nul
+      - name: Test
+        run: python tests\run_tests.py C:\d\build\Binaries\relay-test.exe C:\relay-tests
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DVersion=${{ needs.prepare.outputs.version }}" "/DStage=C:\stage" "/O$PWD\out" packaging\windows\relay.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Upload to the release
+        shell: bash
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.exe --clobber
+
+  linux:
+    if: inputs.linux
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 180
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates \
+            pkg-config python3 gettext gh qt6-base-dev libx11-dev libxi-dev libxrandr-dev \
+            libevdev-dev libudev-dev libgl-dev libegl-dev libbz2-dev iproute2 procps qt6-qpa-plugins
+      - uses: actions/checkout@v5
+      - name: Get Dolphin and add the relay
+        run: python3 prepare.py /tmp/d
+      - name: Build
+        run: |
+          cmake -S /tmp/d -B /tmp/d/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SYSTEM_LIBS=OFF \
+            -DUSE_SYSTEM_BZIP2=ON -DENABLE_QT=OFF -DENABLE_NOGUI=OFF -DENABLE_CLI_TOOL=OFF \
+            -DENABLE_TESTS=OFF -DENCODE_FRAMEDUMPS=OFF -DENABLE_AUTOUPDATE=OFF \
+            -DUSE_DISCORD_PRESENCE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENABLE_ANALYTICS=OFF
+          cmake --build /tmp/d/build --target dolphin-relay relay-test
+          cp -r /tmp/d/Data/Sys /tmp/d/build/Binaries/
+      - name: Test
+        run: |
+          python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
+          python3 tests/web_test.py /tmp/d/build/Binaries/dolphin-relay /tmp/d/build/Binaries/relay-test /tmp/web-tests
+      - name: Make the package
+        run: bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out
+      - name: Upload to the release
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.deb --clobber
