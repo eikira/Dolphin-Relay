@@ -144,9 +144,7 @@ jobs:
           python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
           python3 tests/web_test.py /tmp/d/build/Binaries/dolphin-relay /tmp/d/build/Binaries/relay-test /tmp/web-tests
       - name: Make the package
-        run: |
-          bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out
-          bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out debian13
+        run: bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out debian13
       - name: Upload to the release
         run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.deb --clobber
 
@@ -400,7 +398,7 @@ jobs:
         run: |
           dnf install -y epel-release dnf-plugins-core
           dnf config-manager --set-enabled crb
-          dnf install -y gcc-c++ cmake ninja-build git ca-certificates pkgconf-pkg-config \
+          dnf install -y gcc-toolset-13-gcc-c++ cmake ninja-build git ca-certificates pkgconf-pkg-config \
             python3 gettext gh rpm-build qt6-qtbase-devel libX11-devel libXi-devel libXrandr-devel \
             libevdev-devel systemd-devel mesa-libGL-devel mesa-libEGL-devel bzip2-devel iproute procps-ng
       - uses: actions/checkout@v5
@@ -408,6 +406,7 @@ jobs:
         run: python3 prepare.py /tmp/d
       - name: Build
         run: |
+          source /opt/rh/gcc-toolset-13/enable
           cmake -S /tmp/d -B /tmp/d/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SYSTEM_LIBS=OFF \
             -DUSE_SYSTEM_BZIP2=ON -DENABLE_QT=OFF -DENABLE_NOGUI=OFF -DENABLE_CLI_TOOL=OFF \
             -DENABLE_TESTS=OFF -DENCODE_FRAMEDUMPS=OFF -DENABLE_AUTOUPDATE=OFF \
@@ -427,7 +426,7 @@ jobs:
     if: inputs.linux_generic_tarball
     needs: prepare
     runs-on: ubuntu-latest
-    container: ubuntu:22.04
+    container: debian:bookworm
     timeout-minutes: 180
     steps:
       - name: Install build tools
