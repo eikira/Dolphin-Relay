@@ -56,8 +56,18 @@ read -rsp "Same password again: " again; echo
 [ "${#password}" -ge 12 ] || fail "the password is shorter than 12 characters."
 
 if ! command -v caddy > /dev/null || ! command -v curl > /dev/null; then
-  apt-get update
-  apt-get install -y caddy curl
+  if command -v apt-get > /dev/null; then
+    apt-get update
+    apt-get install -y caddy curl
+  elif command -v dnf > /dev/null; then
+    dnf install -y 'dnf-command(copr)' curl || dnf install -y dnf-plugins-core curl || true
+    dnf copr enable -y @caddy/caddy || true
+    dnf install -y caddy curl
+  elif command -v pacman > /dev/null; then
+    pacman -Sy --noconfirm caddy curl
+  else
+    fail "could not install caddy and curl automatically; install them manually first."
+  fi
 fi
 
 public=$(curl -4 -fsS -m 8 -H "X-Is-Dolphin: 1" https://ip.dolphin-emu.org/ 2> /dev/null || true)
@@ -99,6 +109,11 @@ caddy validate --config "$caddyfile" --adapter caddyfile > /dev/null 2>&1 ||
 if command -v ufw > /dev/null && ufw status | grep -q "Status: active"; then
   ufw allow 80/tcp
   ufw allow 443/tcp
+fi
+if command -v firewall-cmd > /dev/null && systemctl is-active --quiet firewalld; then
+  firewall-cmd --permanent --add-service=http
+  firewall-cmd --permanent --add-service=https
+  firewall-cmd --reload
 fi
 
 rm -f "$autostart"

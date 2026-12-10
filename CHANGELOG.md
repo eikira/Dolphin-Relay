@@ -1,5 +1,17 @@
 # Changes
 
+## 0.4.3
+- Added extra Linux builds with Web Control and mode toggle (`setup-web.sh` + `toggle-mode.sh`) while keeping existing Windows, Debian 13, and macOS workflows intact:
+  - Debian 12 (`dolphin-relay_0.4.3_debian12_amd64.deb`)
+  - Debian 13 (`dolphin-relay_0.4.3_debian13_amd64.deb` and `dolphin-relay_0.4.3_amd64.deb`)
+  - Debian 13 ARM64 (`dolphin-relay_0.4.3_debian13_arm64.deb`)
+  - Ubuntu 24.04 LTS (`dolphin-relay_0.4.3_ubuntu24.04_amd64.deb`)
+  - Ubuntu 26.04 LTS (`dolphin-relay_0.4.3_ubuntu26.04_amd64.deb`)
+  - Fedora RPM (`dolphin-relay-0.4.3-1.fedora.x86_64.rpm`)
+  - Rocky Linux 9 / AlmaLinux 9 / RHEL 9 RPM (`dolphin-relay-0.4.3-1.el9.x86_64.rpm`)
+  - Generic portable Linux bundle (`dolphin-relay-0.4.3-linux-x86_64.tar.gz`)
+- Updated `setup-web.sh` to support `apt-get`, `dnf` (Fedora & EL9 EPEL/COPR Caddy), and `pacman` (Arch), plus both `ufw` and `firewalld`
+
 ## 0.4.2
 - Fixed `change_password` action placement in `relay/Main.cpp` (`Window::Action`)
 - All `0.4.1` features and build fixes consolidated into clean `0.4.2` release
