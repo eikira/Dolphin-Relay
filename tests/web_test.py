@@ -152,6 +152,19 @@ try:
     check(act("lock", FRIEND, value=True) == "" and state()["locked"], "user can control the room")
     act("lock", value=False)
 
+    # --- self-service password change
+    check(act("change_password", FRIEND, old_password="wrong-password", new_password="new-friend-password-123") != "",
+          "wrong current password is refused")
+    check(act("change_password", FRIEND, old_password=FRIEND[1], new_password="short") != "",
+          "short new password is refused")
+    new_friend = (FRIEND[0], "new-friend-password-123")
+    check(act("change_password", FRIEND, old_password=FRIEND[1], new_password=new_friend[1]) == "",
+          "user can change own password")
+    check(http("api/state", user=FRIEND)[0] == 401 and http("api/state", user=new_friend)[0] == 200,
+          "new password works immediately and old password is rejected")
+    check(act("change_password", new_friend, old_password=new_friend[1], new_password=FRIEND[1]) == "",
+          "user can change password back")
+
     statuses = [http("api/state", user=("ben", "wrong-password-1"), address="203.0.113.9")[0]
                 for _ in range(6)]
     check(statuses == [401] * 5 + [429], f"locked out after five wrong passwords {statuses}")

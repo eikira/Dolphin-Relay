@@ -1017,6 +1017,15 @@ private:
       }
       return error;
     }
+    if (action == QStringLiteral("change_password"))
+    {
+      const QString error = m_users.ChangePassword(
+          Q(who.user), request[QStringLiteral("old_password")].toString(),
+          request[QStringLiteral("new_password")].toString());
+      if (error.isEmpty())
+        Announce(who, QStringLiteral("changed their password"), false);
+      return error;
+    }
     const bool open = m_core->IsOpen();
     auto* server = m_core->Server();
 
