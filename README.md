@@ -37,7 +37,7 @@ Open **Releases** (right side of the repository page) and take the file for your
 | Debian package (`.deb`) | New, being tried on a real server |
 | Web control | New: tested automatically and in a browser, not yet on a real server |
 | Windows | New, not yet tried |
-| macOS | Not built yet |
+| macOS | New, not yet tried |
 | Four real players at once | Not yet tried (automated test uses five) |
 
 ## Licence
