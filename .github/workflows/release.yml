@@ -13,10 +13,6 @@ on:
         description: "Build the Linux (Debian 13) package"
         type: boolean
         default: true
-      macos:
-        description: "Build the macOS (Apple Silicon) bundle"
-        type: boolean
-        default: true
 
 permissions:
   contents: write
@@ -119,74 +115,3 @@ jobs:
         run: bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out
       - name: Upload to the release
         run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.deb --clobber
-
-  macos:
-    if: inputs.macos
-    needs: prepare
-    runs-on: macos-15
-    timeout-minutes: 180
-    steps:
-      - name: Install build tools
-        run: |
-          brew update
-          brew install cmake ninja pkg-config qt@6
-      - uses: actions/checkout@v5
-      - name: Get Dolphin and add the relay
-        run: python3 prepare.py /tmp/d
-      - name: Build
-        run: |
-          QT_PREFIX="$(brew --prefix qt@6)"
-          cmake -S /tmp/d -B /tmp/d/build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DUSE_SYSTEM_LIBS=OFF \
-            -DUSE_SYSTEM_BZIP2=ON \
-            -DENABLE_QT=OFF \
-            -DENABLE_NOGUI=OFF \
-            -DENABLE_CLI_TOOL=OFF \
-            -DENABLE_TESTS=OFF \
-            -DENCODE_FRAMEDUMPS=OFF \
-            -DENABLE_AUTOUPDATE=OFF \
-            -DUSE_DISCORD_PRESENCE=OFF \
-            -DUSE_RETRO_ACHIEVEMENTS=OFF \
-            -DENABLE_ANALYTICS=OFF
-          cmake --build /tmp/d/build --target dolphin-relay relay-test
-          cp -r /tmp/d/Data/Sys /tmp/d/build/Binaries/
-      - name: Test
-        run: python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
-      - name: Make the macOS bundle
-        run: |
-          QT_PREFIX="$(brew --prefix qt@6)"
-          dolphin=$(tr -d '[:space:]' < DOLPHIN_TAG)
-          version="${{ needs.prepare.outputs.version }}"
-          app="stage/Dolphin-Relay.app"
-          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" out
-          cp /tmp/d/build/Binaries/dolphin-relay "$app/Contents/MacOS/dolphin-relay"
-          cp -r /tmp/d/Data/Sys "$app/Contents/Resources/Sys"
-          cp LICENSE "$app/Contents/Resources/LICENSE.txt"
-          cat > "$app/Contents/Info.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleExecutable</key>
-            <string>dolphin-relay</string>
-            <key>CFBundleIdentifier</key>
-            <string>org.dolphin-emu.dolphin-relay</string>
-            <key>CFBundleName</key>
-            <string>Dolphin-Relay</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>CFBundleShortVersionString</key>
-            <string>${version}</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-          </dict>
-          </plist>
-          EOF
-          "$QT_PREFIX/bin/macdeployqt" "$app" -always-overwrite
-          codesign --force --deep --sign - "$app"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "out/Dolphin-Relay-${version}-dolphin-${dolphin}-macOS-arm64.zip"
-      - name: Upload to the release
-        run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.zip --clobber
