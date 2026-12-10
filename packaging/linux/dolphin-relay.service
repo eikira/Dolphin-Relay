@@ -1,0 +1,14 @@
+[Unit]
+Description=Dolphin-Relay without a window, controlled through the web page
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dolphin
+Environment=HOME=/home/dolphin
+ExecStart=/opt/dolphin-relay/start.sh --headless --web 8080
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
