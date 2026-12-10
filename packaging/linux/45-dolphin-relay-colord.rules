@@ -1,6 +1,0 @@
-// Stops the "create a color managed device" password popup in the VNC desktop of user "dolphin".
-polkit.addRule(function(action, subject) {
-  if (action.id.indexOf("org.freedesktop.color-manager.") == 0 && subject.user == "dolphin") {
-    return polkit.Result.YES;
-  }
-});
