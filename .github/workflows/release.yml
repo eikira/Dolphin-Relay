@@ -17,6 +17,34 @@ on:
         description: "Build the macOS (Apple Silicon) bundle"
         type: boolean
         default: true
+      linux_debian12:
+        description: "Build Debian 12 (Bookworm) .deb package"
+        type: boolean
+        default: true
+      linux_ubuntu2404:
+        description: "Build Ubuntu 24.04 LTS .deb package"
+        type: boolean
+        default: true
+      linux_ubuntu2604:
+        description: "Build Ubuntu 26.04 LTS .deb package"
+        type: boolean
+        default: true
+      linux_debian13_arm64:
+        description: "Build Debian 13 ARM64 .deb package"
+        type: boolean
+        default: true
+      linux_fedora:
+        description: "Build Fedora .rpm package"
+        type: boolean
+        default: true
+      linux_el9:
+        description: "Build Rocky Linux 9 / AlmaLinux 9 / RHEL 9 .rpm package"
+        type: boolean
+        default: true
+      linux_generic_tarball:
+        description: "Build portable Linux x86_64 tarball (Arch, openSUSE, etc.)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -116,7 +144,9 @@ jobs:
           python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
           python3 tests/web_test.py /tmp/d/build/Binaries/dolphin-relay /tmp/d/build/Binaries/relay-test /tmp/web-tests
       - name: Make the package
-        run: bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out
+        run: |
+          bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out
+          bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out debian13
       - name: Upload to the release
         run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.deb --clobber
 
@@ -190,3 +220,240 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$app" "out/Dolphin-Relay-${version}-dolphin-${dolphin}-macOS-arm64.zip"
       - name: Upload to the release
         run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.zip --clobber
+
+  linux-debian12:
+    if: inputs.linux_debian12
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    timeout-minutes: 180
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates \
+            pkg-config python3 gettext gh qt6-base-dev libx11-dev libxi-dev libxrandr-dev \
+            libevdev-dev libudev-dev libgl-dev libegl-dev libbz2-dev iproute2 procps qt6-qpa-plugins
+      - uses: actions/checkout@v5
+      - name: Get Dolphin and add the relay
+        run: python3 prepare.py /tmp/d
+      - name: Build
+        run: |
+          cmake -S /tmp/d -B /tmp/d/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SYSTEM_LIBS=OFF \
+            -DUSE_SYSTEM_BZIP2=ON -DENABLE_QT=OFF -DENABLE_NOGUI=OFF -DENABLE_CLI_TOOL=OFF \
+            -DENABLE_TESTS=OFF -DENCODE_FRAMEDUMPS=OFF -DENABLE_AUTOUPDATE=OFF \
+            -DUSE_DISCORD_PRESENCE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENABLE_ANALYTICS=OFF
+          cmake --build /tmp/d/build --target dolphin-relay relay-test
+          cp -r /tmp/d/Data/Sys /tmp/d/build/Binaries/
+      - name: Test
+        run: |
+          python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
+          python3 tests/web_test.py /tmp/d/build/Binaries/dolphin-relay /tmp/d/build/Binaries/relay-test /tmp/web-tests
+      - name: Make the package
+        run: bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out debian12
+      - name: Upload to the release
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.deb --clobber
+
+  linux-ubuntu2404:
+    if: inputs.linux_ubuntu2404
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    timeout-minutes: 180
+    steps:
+      - name: Install build tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates \
+            pkg-config python3 gettext gh qt6-base-dev libx11-dev libxi-dev libxrandr-dev \
+            libevdev-dev libudev-dev libgl-dev libegl-dev libbz2-dev iproute2 procps qt6-qpa-plugins
+      - uses: actions/checkout@v5
+      - name: Get Dolphin and add the relay
+        run: python3 prepare.py /tmp/d
+      - name: Build
+        run: |
+          cmake -S /tmp/d -B /tmp/d/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SYSTEM_LIBS=OFF \
+            -DUSE_SYSTEM_BZIP2=ON -DENABLE_QT=OFF -DENABLE_NOGUI=OFF -DENABLE_CLI_TOOL=OFF \
+            -DENABLE_TESTS=OFF -DENCODE_FRAMEDUMPS=OFF -DENABLE_AUTOUPDATE=OFF \
+            -DUSE_DISCORD_PRESENCE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENABLE_ANALYTICS=OFF
+          cmake --build /tmp/d/build --target dolphin-relay relay-test
+          cp -r /tmp/d/Data/Sys /tmp/d/build/Binaries/
+      - name: Test
+        run: |
+          python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
+          python3 tests/web_test.py /tmp/d/build/Binaries/dolphin-relay /tmp/d/build/Binaries/relay-test /tmp/web-tests
+      - name: Make the package
+        run: bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out ubuntu24.04
+      - name: Upload to the release
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.deb --clobber
+
+  linux-ubuntu2604:
+    if: inputs.linux_ubuntu2604
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 180
+    steps:
+      - name: Install build tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates \
+            pkg-config python3 gettext gh qt6-base-dev libx11-dev libxi-dev libxrandr-dev \
+            libevdev-dev libudev-dev libgl-dev libegl-dev libbz2-dev iproute2 procps qt6-qpa-plugins
+      - uses: actions/checkout@v5
+      - name: Get Dolphin and add the relay
+        run: python3 prepare.py /tmp/d
+      - name: Build
+        run: |
+          cmake -S /tmp/d -B /tmp/d/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SYSTEM_LIBS=OFF \
+            -DUSE_SYSTEM_BZIP2=ON -DENABLE_QT=OFF -DENABLE_NOGUI=OFF -DENABLE_CLI_TOOL=OFF \
+            -DENABLE_TESTS=OFF -DENCODE_FRAMEDUMPS=OFF -DENABLE_AUTOUPDATE=OFF \
+            -DUSE_DISCORD_PRESENCE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENABLE_ANALYTICS=OFF
+          cmake --build /tmp/d/build --target dolphin-relay relay-test
+          cp -r /tmp/d/Data/Sys /tmp/d/build/Binaries/
+      - name: Test
+        run: |
+          python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
+          python3 tests/web_test.py /tmp/d/build/Binaries/dolphin-relay /tmp/d/build/Binaries/relay-test /tmp/web-tests
+      - name: Make the package
+        run: bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out ubuntu26.04
+      - name: Upload to the release
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.deb --clobber
+
+  linux-debian13-arm64:
+    if: inputs.linux_debian13_arm64
+    needs: prepare
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    timeout-minutes: 180
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates \
+            pkg-config python3 gettext gh qt6-base-dev libx11-dev libxi-dev libxrandr-dev \
+            libevdev-dev libudev-dev libgl-dev libegl-dev libbz2-dev iproute2 procps qt6-qpa-plugins
+      - uses: actions/checkout@v5
+      - name: Get Dolphin and add the relay
+        run: python3 prepare.py /tmp/d
+      - name: Build
+        run: |
+          cmake -S /tmp/d -B /tmp/d/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SYSTEM_LIBS=OFF \
+            -DUSE_SYSTEM_BZIP2=ON -DENABLE_QT=OFF -DENABLE_NOGUI=OFF -DENABLE_CLI_TOOL=OFF \
+            -DENABLE_TESTS=OFF -DENCODE_FRAMEDUMPS=OFF -DENABLE_AUTOUPDATE=OFF \
+            -DUSE_DISCORD_PRESENCE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENABLE_ANALYTICS=OFF
+          cmake --build /tmp/d/build --target dolphin-relay relay-test
+          cp -r /tmp/d/Data/Sys /tmp/d/build/Binaries/
+      - name: Test
+        run: |
+          python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
+          python3 tests/web_test.py /tmp/d/build/Binaries/dolphin-relay /tmp/d/build/Binaries/relay-test /tmp/web-tests
+      - name: Make the package
+        run: bash packaging/linux/build-deb.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out debian13
+      - name: Upload to the release
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.deb --clobber
+
+  linux-fedora:
+    if: inputs.linux_fedora
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    timeout-minutes: 180
+    steps:
+      - name: Install build tools
+        run: |
+          dnf install -y gcc-c++ cmake ninja-build git ca-certificates pkgconf-pkg-config \
+            python3 gettext gh rpm-build qt6-qtbase-devel libX11-devel libXi-devel libXrandr-devel \
+            libevdev-devel systemd-devel mesa-libGL-devel mesa-libEGL-devel bzip2-devel iproute procps-ng
+      - uses: actions/checkout@v5
+      - name: Get Dolphin and add the relay
+        run: python3 prepare.py /tmp/d
+      - name: Build
+        run: |
+          cmake -S /tmp/d -B /tmp/d/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SYSTEM_LIBS=OFF \
+            -DUSE_SYSTEM_BZIP2=ON -DENABLE_QT=OFF -DENABLE_NOGUI=OFF -DENABLE_CLI_TOOL=OFF \
+            -DENABLE_TESTS=OFF -DENCODE_FRAMEDUMPS=OFF -DENABLE_AUTOUPDATE=OFF \
+            -DUSE_DISCORD_PRESENCE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENABLE_ANALYTICS=OFF
+          cmake --build /tmp/d/build --target dolphin-relay relay-test
+          cp -r /tmp/d/Data/Sys /tmp/d/build/Binaries/
+      - name: Test
+        run: |
+          python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
+          python3 tests/web_test.py /tmp/d/build/Binaries/dolphin-relay /tmp/d/build/Binaries/relay-test /tmp/web-tests
+      - name: Make the package
+        run: bash packaging/linux/build-rpm.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out fedora
+      - name: Upload to the release
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.rpm --clobber
+
+  linux-el9:
+    if: inputs.linux_el9
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: rockylinux:9
+    timeout-minutes: 180
+    steps:
+      - name: Install build tools
+        run: |
+          dnf install -y epel-release dnf-plugins-core
+          dnf config-manager --set-enabled crb
+          dnf install -y gcc-c++ cmake ninja-build git ca-certificates pkgconf-pkg-config \
+            python3 gettext gh rpm-build qt6-qtbase-devel libX11-devel libXi-devel libXrandr-devel \
+            libevdev-devel systemd-devel mesa-libGL-devel mesa-libEGL-devel bzip2-devel iproute procps-ng
+      - uses: actions/checkout@v5
+      - name: Get Dolphin and add the relay
+        run: python3 prepare.py /tmp/d
+      - name: Build
+        run: |
+          cmake -S /tmp/d -B /tmp/d/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SYSTEM_LIBS=OFF \
+            -DUSE_SYSTEM_BZIP2=ON -DENABLE_QT=OFF -DENABLE_NOGUI=OFF -DENABLE_CLI_TOOL=OFF \
+            -DENABLE_TESTS=OFF -DENCODE_FRAMEDUMPS=OFF -DENABLE_AUTOUPDATE=OFF \
+            -DUSE_DISCORD_PRESENCE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENABLE_ANALYTICS=OFF
+          cmake --build /tmp/d/build --target dolphin-relay relay-test
+          cp -r /tmp/d/Data/Sys /tmp/d/build/Binaries/
+      - name: Test
+        run: |
+          python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
+          python3 tests/web_test.py /tmp/d/build/Binaries/dolphin-relay /tmp/d/build/Binaries/relay-test /tmp/web-tests
+      - name: Make the package
+        run: bash packaging/linux/build-rpm.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out el9
+      - name: Upload to the release
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.rpm --clobber
+
+  linux-generic-tarball:
+    if: inputs.linux_generic_tarball
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    timeout-minutes: 180
+    steps:
+      - name: Install build tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates \
+            pkg-config python3 gettext gh qt6-base-dev libx11-dev libxi-dev libxrandr-dev \
+            libevdev-dev libudev-dev libgl-dev libegl-dev libbz2-dev iproute2 procps qt6-qpa-plugins
+      - uses: actions/checkout@v5
+      - name: Get Dolphin and add the relay
+        run: python3 prepare.py /tmp/d
+      - name: Build
+        run: |
+          cmake -S /tmp/d -B /tmp/d/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SYSTEM_LIBS=OFF \
+            -DUSE_SYSTEM_BZIP2=ON -DENABLE_QT=OFF -DENABLE_NOGUI=OFF -DENABLE_CLI_TOOL=OFF \
+            -DENABLE_TESTS=OFF -DENCODE_FRAMEDUMPS=OFF -DENABLE_AUTOUPDATE=OFF \
+            -DUSE_DISCORD_PRESENCE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENABLE_ANALYTICS=OFF
+          cmake --build /tmp/d/build --target dolphin-relay relay-test
+          cp -r /tmp/d/Data/Sys /tmp/d/build/Binaries/
+      - name: Test
+        run: |
+          python3 tests/run_tests.py /tmp/d/build/Binaries/relay-test /tmp/relay-tests
+          python3 tests/web_test.py /tmp/d/build/Binaries/dolphin-relay /tmp/d/build/Binaries/relay-test /tmp/web-tests
+      - name: Make the package
+        run: bash packaging/linux/build-tarball.sh /tmp/d/build/Binaries/dolphin-relay /tmp/d/Data/Sys "${{ needs.prepare.outputs.version }}" out linux-portable
+      - name: Upload to the release
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" out/*.tar.gz --clobber
