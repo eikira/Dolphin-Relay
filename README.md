@@ -4,7 +4,7 @@ A netplay room for the [Dolphin emulator](https://dolphin-emu.org) that nobody h
 It passes button presses between players and runs **no emulation**, so a small server is enough.
 Players use the normal, unmodified Dolphin.
 
-**Current version:** relay 0.4.3 for **Dolphin 2609b**
+**Current version:** relay 0.4.4 for **Dolphin 2609b**
 
 | Guide | What is in it |
 |---|---|
@@ -19,15 +19,15 @@ Players use the normal, unmodified Dolphin.
 Open **Releases** (right side of the repository page) and take the file for your system:
 
 - `...-Setup.exe` for Windows
-- `dolphin-relay_0.4.3_debian13_amd64.deb` (and `..._amd64.deb`) for Debian 13
-- `dolphin-relay_0.4.3_debian12_amd64.deb` for Debian 12 (Bookworm)
-- `dolphin-relay_0.4.3_ubuntu24.04_amd64.deb` for Ubuntu 24.04 LTS
-- `dolphin-relay_0.4.3_ubuntu26.04_amd64.deb` for Ubuntu 26.04 LTS
-- `dolphin-relay_0.4.3_debian13_arm64.deb` for Debian 13 / Ubuntu ARM64
-- `dolphin-relay-0.4.3-1.fedora.x86_64.rpm` for Fedora
-- `dolphin-relay-0.4.3-1.el9.x86_64.rpm` for Rocky Linux 9 / AlmaLinux 9 / RHEL 9
-- `dolphin-relay-0.4.3-linux-x86_64.tar.gz` for Arch Linux, openSUSE, and other Linux distros
-- `Dolphin-Relay-0.4.3-dolphin-2609b-macOS-arm64.zip` for macOS (Apple Silicon)
+- `dolphin-relay_0.4.4_debian13_amd64.deb` for Debian 13
+- `dolphin-relay_0.4.4_debian12_amd64.deb` for Debian 12 (Bookworm)
+- `dolphin-relay_0.4.4_ubuntu24.04_amd64.deb` for Ubuntu 24.04 LTS
+- `dolphin-relay_0.4.4_ubuntu26.04_amd64.deb` for Ubuntu 26.04 LTS
+- `dolphin-relay_0.4.4_debian13_arm64.deb` for Debian 13 / Ubuntu ARM64
+- `dolphin-relay-0.4.4-1.fedora.x86_64.rpm` for Fedora
+- `dolphin-relay-0.4.4-1.el9.x86_64.rpm` for Rocky Linux 9 / AlmaLinux 9 / RHEL 9
+- `dolphin-relay-0.4.4-linux-portable-x86_64.tar.gz` for Arch Linux, openSUSE, and other Linux distros
+- `Dolphin-Relay-0.4.4-dolphin-2609b-macOS-arm64.zip` for macOS (Apple Silicon)
 
 ## State of testing
 

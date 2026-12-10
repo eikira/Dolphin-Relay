@@ -1,5 +1,10 @@
 # Changes
 
+## 0.4.4
+- Fixed `linux-el9` (Rocky Linux 9 / AlmaLinux 9 / RHEL 9) build by installing and enabling `gcc-toolset-13` (Dolphin requires GCC 12+)
+- Fixed `linux-generic-tarball` build by using `debian:bookworm` (CMake 3.25 + glibc 2.36) instead of Ubuntu 22.04 (which only had CMake 3.22.1)
+- Removed the duplicate unlabeled `dolphin-relay_<version>_amd64.deb` artifact from the Debian 13 job so only `dolphin-relay_<version>_debian13_amd64.deb` is uploaded
+
 ## 0.4.3
 - Added extra Linux builds with Web Control and mode toggle (`setup-web.sh` + `toggle-mode.sh`) while keeping existing Windows, Debian 13, and macOS workflows intact:
   - Debian 12 (`dolphin-relay_0.4.3_debian12_amd64.deb`)
