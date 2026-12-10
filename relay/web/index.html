@@ -35,7 +35,11 @@ summary { cursor:pointer; color:var(--dim); }
 </head>
 <body>
 <main>
-<h1>Dolphin-Relay <span class="dim" id="version"></span></h1>
+<div class="row" style="margin:4px 0 10px">
+  <h1 style="margin:0" class="grow">Dolphin-Relay <span class="dim" id="version"></span></h1>
+  <span class="dim" id="whoami" hidden></span>
+  <button id="logout" type="button" hidden>Log out</button>
+</div>
 <div id="note" role="alert"></div>
 
 <section>
@@ -82,6 +86,16 @@ summary { cursor:pointer; color:var(--dim); }
   <form class="row" id="say"><input class="grow" id="message" placeholder="Message to all players" maxlength="200" autocomplete="off"><button>Send</button></form>
 </section>
 
+<section>
+  <h2>Change password</h2>
+  <form class="row" id="changepw">
+    <input class="grow" id="pw-old" type="password" placeholder="Current password" autocomplete="current-password">
+    <input class="grow" id="pw-new" type="password" placeholder="New password, 12+" autocomplete="new-password">
+    <input class="grow" id="pw-confirm" type="password" placeholder="Confirm new password" autocomplete="new-password">
+    <button>Change password</button>
+  </form>
+</section>
+
 <section id="users-box" hidden>
   <h2>Users of this page</h2>
   <table><tbody id="users"></tbody></table>
@@ -108,7 +122,18 @@ summary { cursor:pointer; color:var(--dim); }
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-let state = null, noteTimer = 0, settingsLoaded = false, busy = false;
+let state = null, noteTimer = 0, settingsLoaded = false, busy = false, authHeader = null, loggedOut = false;
+
+function makeBasicAuth(user, password) {
+  const bytes = new TextEncoder().encode(user + ":" + password);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return "Basic " + btoa(bin);
+}
+
+function withAuth(headers) {
+  return authHeader ? Object.assign({}, headers, {Authorization: authHeader}) : headers;
+}
 
 function note(text) {
   const box = $("note");
@@ -118,15 +143,16 @@ function note(text) {
   if (text) noteTimer = setTimeout(() => note(""), 8000);
 }
 
-async function post(url, body, type) {
+async function post(url, body, type, nextAuth) {
   busy = true;
   let reply = null;
   try {
-    const r = await fetch(url, {method: "POST", headers: {"X-Dolphin-Relay": "1", "Content-Type": type}, body});
+    const r = await fetch(url, {method: "POST", headers: withAuth({"X-Dolphin-Relay": "1", "Content-Type": type}), body});
     if (!r.ok) {
       note(await r.text());
     } else {
       reply = await r.json();
+      if (!reply.error && nextAuth) authHeader = nextAuth;
       note(reply.error || "");
     }
   } catch (e) {
@@ -136,7 +162,7 @@ async function post(url, body, type) {
   await refresh();
   return reply;
 }
-const act = (action, extra) => post("api/action", JSON.stringify(Object.assign({action}, extra)), "application/json");
+const act = (action, extra, nextAuth) => post("api/action", JSON.stringify(Object.assign({action}, extra)), "application/json", nextAuth);
 
 function uploadLargeFile(url, file) {
   return new Promise(resolve => {
@@ -145,6 +171,7 @@ function uploadLargeFile(url, file) {
     xhr.open("POST", url);
     xhr.setRequestHeader("X-Dolphin-Relay", "1");
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    if (authHeader) xhr.setRequestHeader("Authorization", authHeader);
     xhr.upload.onprogress = e => {
       if (e.lengthComputable)
         $("upload-status").textContent = "Uploading " + file.name + "… " + Math.round(e.loaded * 100 / e.total) + "%";
@@ -220,6 +247,9 @@ function showSave() {
 function render() {
   const s = state;
   $("version").textContent = s.version + " · for Dolphin " + s.dolphin;
+  $("whoami").textContent = s.me ? "Signed in as " + s.me : "";
+  $("whoami").hidden = !s.me;
+  $("logout").hidden = !s.me;
   const status = !s.open ? ["Room closed", "--bad"] : s.running ? ["In game (nobody can join)", "--warn"]
       : s.locked ? ["Locked", "--good"] : ["Waiting for players", "--good"];
   $("status").textContent = "● " + status[0];
@@ -331,7 +361,7 @@ function render() {
 
 async function refresh() {
   try {
-    const r = await fetch("api/state");
+    const r = await fetch("api/state", {headers: withAuth({})});
     if (r.status === 429) { note(await r.text()); throw new Error(); }
     if (!r.ok) throw new Error();
     state = await r.json();
@@ -342,6 +372,23 @@ async function refresh() {
   }
 }
 
+$("changepw").onsubmit = async e => {
+  e.preventDefault();
+  const old_password = $("pw-old").value;
+  const new_password = $("pw-new").value;
+  const confirm_password = $("pw-confirm").value;
+  if (!old_password) { note("Enter your current password."); return; }
+  if (new_password !== confirm_password) { note("The two new passwords do not match."); return; }
+  if (new_password.length < 12) { note("The password needs at least 12 characters."); return; }
+  const nextAuth = state && state.me ? makeBasicAuth(state.me, new_password) : null;
+  const reply = await act("change_password", {old_password, new_password}, nextAuth);
+  if (reply && !reply.error) {
+    $("pw-old").value = "";
+    $("pw-new").value = "";
+    $("pw-confirm").value = "";
+    note("Password changed.");
+  }
+};
 $("adduser").onsubmit = async e => {
   e.preventDefault();
   const name = $("u-name").value.trim(), password = $("u-password").value;
@@ -424,9 +471,43 @@ $("open").onclick = () => {
 };
 $("restart").onclick = () => { if (confirm("Restart the relay? Everyone will be disconnected.")) { settingsLoaded = false; act("restart"); } };
 
+$("logout").onclick = async () => {
+  loggedOut = true;
+  authHeader = null;
+  busy = true;
+  try {
+    await fetch("api/logout", {
+      method: "POST",
+      headers: {
+        "X-Dolphin-Relay": "1",
+        "Authorization": "Basic " + btoa(":logout")
+      }
+    });
+  } catch (e) {}
+  state = null;
+  const main = document.querySelector("main");
+  const sec = document.createElement("section");
+  const title = document.createElement("div");
+  title.className = "big";
+  title.textContent = "Logged out";
+  const info = document.createElement("p");
+  info.className = "dim";
+  info.textContent = "Your browser credentials for Dolphin-Relay have been cleared.";
+  const row = document.createElement("div");
+  row.className = "row";
+  const btn = document.createElement("button");
+  btn.className = "main";
+  btn.textContent = "Log in again";
+  btn.onclick = () => location.reload();
+  row.append(btn);
+  sec.append(title, info, row);
+  main.replaceChildren(sec);
+};
+
 (async function loop() {
+  if (loggedOut) return;
   if (!busy && !document.hidden) await refresh();
-  setTimeout(loop, 1500);
+  if (!loggedOut) setTimeout(loop, 1500);
 })();
 </script>
 </body>

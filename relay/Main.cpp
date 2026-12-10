@@ -705,6 +705,11 @@ private:
     if (request.method == "GET" && request.path == "/download")
       return 200;
 
+    // Explicit logout returns 401 so the browser drops cached Basic Auth credentials
+    // without counting as a failed password attempt.
+    if (request.path == "/api/logout")
+      return 401;
+
     // The web server in front (Caddy) tells who is connecting; the last entry is its own.
     std::string address = request.headers["x-forwarded-for"];
     if (const auto comma = address.rfind(','); comma != std::string::npos)
@@ -849,6 +854,15 @@ private:
 
   std::string State(const Relay::WebRequest& request)
   {
+    if (action == QStringLiteral("change_password"))
+    {
+      const QString error = m_users.ChangePassword(
+          Q(who.user), request[QStringLiteral("old_password")].toString(),
+          request[QStringLiteral("new_password")].toString());
+      if (error.isEmpty())
+        Announce(who, QStringLiteral("changed their password"), false);
+      return error;
+    }
     const bool open = m_core->IsOpen();
     auto* server = m_core->Server();
     const auto current = m_core->Game();

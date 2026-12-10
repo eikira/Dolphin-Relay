@@ -177,6 +177,36 @@ QString Users::SetPlayer(const QString& name, const QString& password)
   return Set(name, password, false);
 }
 
+QString Users::ChangePassword(const QString& name, const QString& old_password,
+                              const QString& new_password)
+{
+  if (new_password.size() < MIN_PASSWORD)
+    return QStringLiteral("The password needs at least %1 characters.").arg(MIN_PASSWORD);
+
+  QJsonObject users = Load();
+  const QString key = name.toLower();
+  if (!users.contains(key))
+    return QStringLiteral("There is no such user.");
+
+  QJsonObject entry = users[key].toObject();
+  const QByteArray stored =
+      QByteArray::fromHex(entry[QStringLiteral("hash")].toString().toLatin1());
+  const QByteArray salt =
+      QByteArray::fromHex(entry[QStringLiteral("salt")].toString().toLatin1());
+  if (!Equal(Hash(old_password.toUtf8(), salt), stored))
+    return QStringLiteral("Current password is incorrect.");
+
+  QByteArray new_salt(16, '\0');
+  for (char& c : new_salt)
+    c = static_cast<char>(QRandomGenerator::system()->bounded(256));
+  entry[QStringLiteral("salt")] = QString::fromLatin1(new_salt.toHex());
+  entry[QStringLiteral("hash")] =
+      QString::fromLatin1(Hash(new_password.toUtf8(), new_salt).toHex());
+  users[key] = entry;
+  m_verified.erase(key);
+  return Save(users);
+}
+
 QString Users::Remove(const QString& name)
 {
   QJsonObject users = Load();

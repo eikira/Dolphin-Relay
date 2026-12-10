@@ -17,7 +17,7 @@ count more than Linux ones (see GitHub: Settings > Billing).
 1. Edit `DOLPHIN_TAG` (for example `2611`).
 2. Edit `DOLPHIN_COMMIT`: on github.com/dolphin-emu/dolphin open **Tags**, click the short code next
    to that tag and copy the full 40-character commit ID.
-3. Raise the number in `VERSION`.
+3. Raise the patch number in `VERSION` (`0.4.1`, `0.4.2`, `0.4.3`, etc. — every build must have a higher version so Windows and Debian installers upgrade cleanly).
 4. Run the workflow.
 
 If the build stops at "git apply", Dolphin changed its netplay server and `patches/dolphin.patch`
