@@ -152,19 +152,6 @@ try:
     check(act("lock", FRIEND, value=True) == "" and state()["locked"], "user can control the room")
     act("lock", value=False)
 
-    # --- self-service password change
-    check(act("change_password", FRIEND, old_password="wrong-password", new_password="new-friend-password-123") != "",
-          "wrong current password is refused")
-    check(act("change_password", FRIEND, old_password=FRIEND[1], new_password="short") != "",
-          "short new password is refused")
-    new_friend = (FRIEND[0], "new-friend-password-123")
-    check(act("change_password", FRIEND, old_password=FRIEND[1], new_password=new_friend[1]) == "",
-          "user can change own password")
-    check(http("api/state", user=FRIEND)[0] == 401 and http("api/state", user=new_friend)[0] == 200,
-          "new password works immediately and old password is rejected")
-    check(act("change_password", new_friend, old_password=new_friend[1], new_password=FRIEND[1]) == "",
-          "user can change password back")
-
     statuses = [http("api/state", user=("ben", "wrong-password-1"), address="203.0.113.9")[0]
                 for _ in range(6)]
     check(statuses == [401] * 5 + [429], f"locked out after five wrong passwords {statuses}")
@@ -198,7 +185,7 @@ try:
     check(act("remove_save", path=gc) == ""
           and not list((home / "relay" / "saves").rglob("*.gci")), "remove save")
 
-    # --- files upload, 6h download link without login, and delete
+    # --- files upload, 6h download link without login, active links list, speed cap, and delete
     payload = b"hello dolphin relay file\n" * 100
     check(upload_file("../notes.txt", payload) == "", "upload arbitrary file")
     notes = next((f for f in state()["files"] if f["name"] == "notes.txt"), None)
@@ -206,12 +193,31 @@ try:
     link = act_reply("create_link", FRIEND, path=notes["path"])
     check(link["error"] == "" and link.get("url", "").startswith("/download?token="),
           "user can create download link")
+    active = state().get("links", [])
+    check(len(active) == 1 and active[0]["name"] == "notes.txt" and active[0]["expires_in"] > 0,
+          "active link is listed in state")
     dl_status, dl_body = http(link["url"].lstrip("/"), user=None)
     check(dl_status == 200 and dl_body == payload, "download link works without portal login")
+    check(act("delete_link", FRIEND, token=active[0]["token"]) == ""
+          and state().get("links") == [] and (home / "Files" / "notes.txt").exists(),
+          "manual delete revokes link without deleting file")
+    check(http(link["url"].lstrip("/"), user=None)[0] == 404, "revoked download link is refused")
+
+    link2 = act_reply("create_link", FRIEND, path=notes["path"])
+    check(link2["error"] == "" and len(state().get("links", [])) == 1, "recreate download link")
+    check(act("download_speed", value=5) == "" and state()["download_mbps"] == 5,
+          "set download speed limit")
+    check(act("download_speed", value=99) == "" and state()["download_mbps"] == 10,
+          "download speed limit cannot exceed 10 MB/s")
+    check(act("download_speed", value=0) == "" and state()["download_mbps"] == 1,
+          "download speed limit cannot go below 1 MB/s")
+    check(act("download_speed", value=10) == "" and state()["download_mbps"] == 10,
+          "restore 10 MB/s download speed limit")
     check(http("download?token=invalid", user=None)[0] == 404, "invalid download token is refused")
     check(act("delete_file", path=notes["path"]) == ""
-          and not (home / "Files" / "notes.txt").exists(), "delete file")
-    check(http(link["url"].lstrip("/"), user=None)[0] == 404,
+          and not (home / "Files" / "notes.txt").exists() and state().get("links") == [],
+          "delete file removes file and active links")
+    check(http(link2["url"].lstrip("/"), user=None)[0] == 404,
           "deleted file link is no longer valid")
 
     players = subprocess.Popen([tester, work / "players", gc, "demo", str(ROOM), "40"],

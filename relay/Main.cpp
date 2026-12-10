@@ -408,6 +408,11 @@ private:
     m_autoopen->setChecked(m_settings.value(QStringLiteral("autoopen"), true).toBool());
     m_buffer->setValue(m_settings.value(QStringLiteral("buffer"), 5).toInt());
     m_core->SetBuffer(m_buffer->value());
+    const int dl_mbps = std::clamp(
+        m_settings.value(QStringLiteral("download_mbps"), Relay::WebServer::MAX_DOWNLOAD_MBPS)
+            .toInt(),
+        Relay::WebServer::MIN_DOWNLOAD_MBPS, Relay::WebServer::MAX_DOWNLOAD_MBPS);
+    m_web.SetDownloadLimitMBps(dl_mbps);
   }
 
   void SaveSettings()
@@ -421,6 +426,7 @@ private:
     m_settings.setValue(QStringLiteral("region"), m_region->currentData());
     m_settings.setValue(QStringLiteral("autoopen"), m_autoopen->isChecked());
     m_settings.setValue(QStringLiteral("buffer"), m_buffer->value());
+    m_settings.setValue(QStringLiteral("download_mbps"), m_web.DownloadLimitMBps());
     if (const auto game = m_core->Game())
       m_settings.setValue(QStringLiteral("game"), Q(game->GetFilePath()));
     m_settings.sync();
@@ -894,6 +900,43 @@ private:
     }
     s[QStringLiteral("files")] = files;
 
+    PruneDownloadTokens();
+    const auto now = std::chrono::steady_clock::now();
+    struct ActiveLink
+    {
+      std::string token;
+      QString name;
+      qint64 remaining;
+    };
+    std::vector<ActiveLink> active_links;
+    for (auto it = m_download_tokens.begin(); it != m_download_tokens.end();)
+    {
+      const QFileInfo info(it->second.path);
+      if (!info.exists() || !info.isFile())
+      {
+        it = m_download_tokens.erase(it);
+        continue;
+      }
+      const qint64 remaining =
+          std::chrono::duration_cast<std::chrono::seconds>(it->second.expires - now).count();
+      if (remaining > 0)
+        active_links.push_back({it->first, it->second.name, remaining});
+      ++it;
+    }
+    std::ranges::sort(active_links, std::greater{}, &ActiveLink::remaining);
+    QJsonArray links;
+    for (const auto& item : active_links)
+    {
+      QJsonObject link;
+      link[QStringLiteral("token")] = Q(item.token);
+      link[QStringLiteral("url")] = QStringLiteral("/download?token=") + Q(item.token);
+      link[QStringLiteral("name")] = item.name;
+      link[QStringLiteral("expires_in")] = item.remaining;
+      links.append(link);
+    }
+    s[QStringLiteral("links")] = links;
+    s[QStringLiteral("download_mbps")] = m_web.DownloadLimitMBps();
+
     QJsonArray players;
     if (open)
     {
@@ -1017,15 +1060,6 @@ private:
       }
       return error;
     }
-    if (action == QStringLiteral("change_password"))
-    {
-      const QString error = m_users.ChangePassword(
-          Q(who.user), request[QStringLiteral("old_password")].toString(),
-          request[QStringLiteral("new_password")].toString());
-      if (error.isEmpty())
-        Announce(who, QStringLiteral("changed their password"), false);
-      return error;
-    }
     const bool open = m_core->IsOpen();
     auto* server = m_core->Server();
 
@@ -1063,6 +1097,28 @@ private:
         (*extra)[QStringLiteral("url")] = QStringLiteral("/download?token=") + Q(token);
         (*extra)[QStringLiteral("expires_in")] = 6 * 3600;
       }
+      return {};
+    }
+    if (action == QStringLiteral("delete_link"))
+    {
+      PruneDownloadTokens();
+      const std::string token = request[QStringLiteral("token")].toString().toStdString();
+      const auto it = m_download_tokens.find(token);
+      if (it == m_download_tokens.end())
+        return QStringLiteral("That download link has already expired or been deleted.");
+      const QString fname = it->second.name;
+      m_download_tokens.erase(it);
+      Announce(who, QStringLiteral("deleted the download link for %1").arg(fname), false);
+      return {};
+    }
+    if (action == QStringLiteral("download_speed"))
+    {
+      const int requested = request[QStringLiteral("value")].toInt(m_web.DownloadLimitMBps());
+      const int clamped = std::clamp(requested, Relay::WebServer::MIN_DOWNLOAD_MBPS,
+                                     Relay::WebServer::MAX_DOWNLOAD_MBPS);
+      m_web.SetDownloadLimitMBps(clamped);
+      SaveSettings();
+      Announce(who, QStringLiteral("set download speed limit to %1 MB/s").arg(clamped), false);
       return {};
     }
     if (action == QStringLiteral("delete_file"))

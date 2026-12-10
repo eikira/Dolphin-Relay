@@ -313,18 +313,21 @@ int main(int argc, char** argv)
         }),
         "Change Game is announced");
 
-  // All five test clients live in one process and share this folder. A real player has their own.
-  // Windows will not delete files that another client is writing, so clear it once, up front.
-  File::DeleteDirRecursively(File::GetUserPath(D_GCUSER_IDX) + GC_MEMCARD_NETPLAY DIR_SEP "Card A" DIR_SEP);
-
-  Check(relay.Start().empty(), "second game starts");
-  Check(Wait([&] { return players[4]->started > 1; }), "second start reaches the clients");
-  relay.Stop();
-  std::this_thread::sleep_for(300ms);
-
   server->KickPlayer(6);
   players.pop_back();
   Check(Wait([&] { return server->GetRelayPlayers().size() == 4; }), "player removed");
+
+  // All test clients live in one process and share D_GCUSER_IDX. Leave one client connected for
+  // the second start so multiple threads do not reset GC/NetPlay/Card A concurrently.
+  while (players.size() > 1)
+    players.pop_back();
+  Check(Wait([&] { return server->GetRelayPlayers().size() == 1; }), "extra test clients left");
+  File::DeleteDirRecursively(File::GetUserPath(D_GCUSER_IDX) + GC_MEMCARD_NETPLAY DIR_SEP "Card A");
+
+  Check(relay.Start().empty(), "second game starts");
+  Check(Wait([&] { return players[0]->started > 1; }), "second start reaches the client");
+  relay.Stop();
+  std::this_thread::sleep_for(300ms);
 
   for (auto& p : players)
     p->client.reset();

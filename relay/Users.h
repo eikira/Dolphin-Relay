@@ -37,8 +37,6 @@ public:
   // Each returns an error text, or nothing on success.
   QString SetAdmin(const QString& name, const QString& password);
   QString SetPlayer(const QString& name, const QString& password);  // adds or changes
-  QString ChangePassword(const QString& name, const QString& old_password,
-                         const QString& new_password);
   QString Remove(const QString& name);                             // players only
 
   QStringList Players() const;

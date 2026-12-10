@@ -50,6 +50,13 @@ summary { cursor:pointer; color:var(--dim); }
   <div class="row"><button class="main grow" id="start">▶ Start game</button><button class="grow" id="stop">■ Stop game</button></div>
   <div class="row"><button id="upload-file">Upload file…</button><button id="delete-file">Delete file</button><button id="make-link">6h download link</button><span class="grow dim" id="upload-status"></span></div>
   <div class="row" id="link-row" hidden><input id="link-url" class="grow" readonly aria-label="Download link"><button id="copy-link">Copy link</button></div>
+  <div id="links-box" hidden style="margin-top:12px">
+    <h2>Active download links</h2>
+    <table><thead><tr><th>File</th><th>Expires</th><th></th></tr></thead><tbody id="links"></tbody></table>
+  </div>
+  <div class="row">
+    <label>Download speed <input type="number" id="dl-speed" min="1" max="10" style="width:76px"> MB/s <span class="dim">(max 10)</span></label>
+  </div>
   <div class="row"><span class="grow dim" id="saveinfo"></span><button id="upload">Upload save…</button><button id="remove">Remove save</button></div>
   <input type="file" id="file-upload" hidden>
   <input type="file" id="file" accept=".bin,.gci" hidden>
@@ -73,16 +80,6 @@ summary { cursor:pointer; color:var(--dim); }
   <h2>Chat and log</h2>
   <pre id="log"></pre>
   <form class="row" id="say"><input class="grow" id="message" placeholder="Message to all players" maxlength="200" autocomplete="off"><button>Send</button></form>
-</section>
-
-<section>
-  <h2>Change password</h2>
-  <form class="row" id="changepw">
-    <input class="grow" id="pw-old" type="password" placeholder="Current password" autocomplete="current-password">
-    <input class="grow" id="pw-new" type="password" placeholder="New password, 12+" autocomplete="new-password">
-    <input class="grow" id="pw-confirm" type="password" placeholder="Confirm new password" autocomplete="new-password">
-    <button>Change password</button>
-  </form>
 </section>
 
 <section id="users-box" hidden>
@@ -111,18 +108,7 @@ summary { cursor:pointer; color:var(--dim); }
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-let state = null, noteTimer = 0, settingsLoaded = false, busy = false, authHeader = null;
-
-function makeBasicAuth(user, password) {
-  const bytes = new TextEncoder().encode(user + ":" + password);
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return "Basic " + btoa(bin);
-}
-
-function withAuth(headers) {
-  return authHeader ? Object.assign({}, headers, {Authorization: authHeader}) : headers;
-}
+let state = null, noteTimer = 0, settingsLoaded = false, busy = false;
 
 function note(text) {
   const box = $("note");
@@ -132,16 +118,15 @@ function note(text) {
   if (text) noteTimer = setTimeout(() => note(""), 8000);
 }
 
-async function post(url, body, type, nextAuth) {
+async function post(url, body, type) {
   busy = true;
   let reply = null;
   try {
-    const r = await fetch(url, {method: "POST", headers: withAuth({"X-Dolphin-Relay": "1", "Content-Type": type}), body});
+    const r = await fetch(url, {method: "POST", headers: {"X-Dolphin-Relay": "1", "Content-Type": type}, body});
     if (!r.ok) {
       note(await r.text());
     } else {
       reply = await r.json();
-      if (!reply.error && nextAuth) authHeader = nextAuth;
       note(reply.error || "");
     }
   } catch (e) {
@@ -151,7 +136,7 @@ async function post(url, body, type, nextAuth) {
   await refresh();
   return reply;
 }
-const act = (action, extra, nextAuth) => post("api/action", JSON.stringify(Object.assign({action}, extra)), "application/json", nextAuth);
+const act = (action, extra) => post("api/action", JSON.stringify(Object.assign({action}, extra)), "application/json");
 
 function uploadLargeFile(url, file) {
   return new Promise(resolve => {
@@ -160,7 +145,6 @@ function uploadLargeFile(url, file) {
     xhr.open("POST", url);
     xhr.setRequestHeader("X-Dolphin-Relay", "1");
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
-    if (authHeader) xhr.setRequestHeader("Authorization", authHeader);
     xhr.upload.onprogress = e => {
       if (e.lengthComputable)
         $("upload-status").textContent = "Uploading " + file.name + "… " + Math.round(e.loaded * 100 / e.total) + "%";
@@ -251,6 +235,46 @@ function render() {
   $("games").dataset.value = $("games").value;
   showSave();
 
+  const activeLinks = s.links || [];
+  $("links-box").hidden = !activeLinks.length;
+  if (!$("link-row").hidden) {
+    const shownUrl = $("link-url").value;
+    if (!activeLinks.some(l => location.origin + l.url === shownUrl)) {
+      $("link-row").hidden = true;
+      $("link-url").value = "";
+    }
+  }
+  const linksKey = JSON.stringify(activeLinks.map(l => [l.token, l.name, Math.ceil(l.expires_in / 60)]));
+  if ($("links").dataset.key !== linksKey) {
+    $("links").dataset.key = linksKey;
+    $("links").replaceChildren(...activeLinks.map(l => {
+      const row = document.createElement("tr");
+      row.insertCell().textContent = l.name;
+      const mins = Math.max(1, Math.ceil(l.expires_in / 60));
+      const h = Math.floor(mins / 60), m = mins % 60;
+      row.insertCell().textContent = h ? (m ? h + "h " + m + "m" : h + "h") : mins + "m";
+      const actions = row.insertCell();
+      actions.style.textAlign = "right";
+      actions.style.whiteSpace = "nowrap";
+      const copyBtn = document.createElement("button");
+      copyBtn.textContent = "Copy";
+      copyBtn.style.marginRight = "6px";
+      copyBtn.onclick = async () => {
+        const fullUrl = location.origin + l.url;
+        try { await navigator.clipboard.writeText(fullUrl); note(""); copyBtn.textContent = "Copied"; }
+        catch (e) { note("Copying is not possible here. Link: " + fullUrl); }
+        setTimeout(() => copyBtn.textContent = "Copy", 2000);
+      };
+      const delBtn = document.createElement("button");
+      delBtn.textContent = "Delete";
+      delBtn.onclick = () => act("delete_link", {token: l.token});
+      actions.append(copyBtn, delBtn);
+      return row;
+    }));
+  }
+  if (document.activeElement !== $("dl-speed") && s.download_mbps !== undefined)
+    $("dl-speed").value = s.download_mbps;
+
   $("start").disabled = !s.open || s.running || !s.players.length || !s.game;
   $("stop").disabled = !s.running;
 
@@ -307,7 +331,7 @@ function render() {
 
 async function refresh() {
   try {
-    const r = await fetch("api/state", {headers: withAuth({})});
+    const r = await fetch("api/state");
     if (r.status === 429) { note(await r.text()); throw new Error(); }
     if (!r.ok) throw new Error();
     state = await r.json();
@@ -318,23 +342,6 @@ async function refresh() {
   }
 }
 
-$("changepw").onsubmit = async e => {
-  e.preventDefault();
-  const old_password = $("pw-old").value;
-  const new_password = $("pw-new").value;
-  const confirm_password = $("pw-confirm").value;
-  if (!old_password) { note("Enter your current password."); return; }
-  if (new_password !== confirm_password) { note("The two new passwords do not match."); return; }
-  if (new_password.length < 12) { note("The password needs at least 12 characters."); return; }
-  const nextAuth = state && state.me ? makeBasicAuth(state.me, new_password) : null;
-  const reply = await act("change_password", {old_password, new_password}, nextAuth);
-  if (reply && !reply.error) {
-    $("pw-old").value = "";
-    $("pw-new").value = "";
-    $("pw-confirm").value = "";
-    note("Password changed.");
-  }
-};
 $("adduser").onsubmit = async e => {
   e.preventDefault();
   const name = $("u-name").value.trim(), password = $("u-password").value;
@@ -390,6 +397,13 @@ $("copy-link").onclick = async () => {
   try { await navigator.clipboard.writeText(url); note(""); $("copy-link").textContent = "Copied"; }
   catch (e) { note("Copying is not possible here. Link: " + url); }
   setTimeout(() => $("copy-link").textContent = "Copy link", 2000);
+};
+$("dl-speed").onchange = () => {
+  let v = Math.round(Number($("dl-speed").value));
+  if (!Number.isFinite(v) || v < 1) v = 1;
+  if (v > 10) v = 10;
+  $("dl-speed").value = v;
+  act("download_speed", {value: v});
 };
 $("upload").onclick = () => $("file").click();
 $("file").onchange = async () => {

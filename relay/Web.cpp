@@ -15,8 +15,8 @@ constexpr std::size_t MAX_BODY = 20 * 1024 * 1024;  // in-memory requests (e.g. 
 constexpr std::uint64_t MAX_UPLOAD_BODY = 10ULL * 1024 * 1024 * 1024;  // 10 GiB streamed uploads
 constexpr std::size_t MAX_CONNECTIONS = 32;
 constexpr auto TIMEOUT = std::chrono::seconds{30};
-constexpr double DOWNLOAD_RATE_LIMIT = 10.0 * 1024.0 * 1024.0;  // 10 MiB/s per IP
-constexpr double DOWNLOAD_BURST = 1024.0 * 1024.0;              // 1 MiB burst
+constexpr double BYTES_PER_MIB = 1024.0 * 1024.0;
+constexpr double MAX_DOWNLOAD_BURST = 1024.0 * 1024.0;  // 1 MiB burst
 
 static std::string Lower(std::string text)
 {
@@ -225,15 +225,23 @@ void WebServer::Poll()
   });
 }
 
+void WebServer::SetDownloadLimitMBps(int mbps)
+{
+  m_download_limit_mbps = std::clamp(mbps, MIN_DOWNLOAD_MBPS, MAX_DOWNLOAD_MBPS);
+}
+
 std::size_t WebServer::TakeBandwidth(const std::string& ip, std::size_t wanted)
 {
+  const int mbps = std::clamp(m_download_limit_mbps, MIN_DOWNLOAD_MBPS, MAX_DOWNLOAD_MBPS);
+  const double rate_limit = static_cast<double>(mbps) * BYTES_PER_MIB;
+  const double burst = std::min(MAX_DOWNLOAD_BURST, rate_limit);
   const auto now = std::chrono::steady_clock::now();
   const std::string& key = ip.empty() ? std::string("127.0.0.1") : ip;
-  auto [it, inserted] = m_rate_buckets.try_emplace(key, RateBucket{DOWNLOAD_BURST, now});
+  auto [it, inserted] = m_rate_buckets.try_emplace(key, RateBucket{burst, now});
   if (!inserted)
   {
     const double elapsed = std::chrono::duration<double>(now - it->second.last).count();
-    it->second.tokens = std::min(DOWNLOAD_BURST, it->second.tokens + elapsed * DOWNLOAD_RATE_LIMIT);
+    it->second.tokens = std::min(burst, it->second.tokens + elapsed * rate_limit);
     it->second.last = now;
   }
   const std::size_t allowed =

@@ -30,8 +30,10 @@ for each friend; adding an existing name changes that password. Users can do eve
 
 ## What the page can do
 
-Select and rescan games, start and stop, players with ping, kick, lock, buffer, GameCube ports and
-Wii Remotes, chat and log, upload and remove saves, open and close the room, room settings, restart.
+Select and rescan games, upload and delete files, create, view and revoke 6-hour download links,
+set the download speed limit (1–10 MB/s), start and stop, players with ping, kick, lock, buffer,
+GameCube ports and Wii Remotes, chat and log, upload and remove saves, open and close the room,
+room settings, restart.
 
 Game files are still copied to `/home/dolphin/games` with WinSCP; then press **Rescan**.
 

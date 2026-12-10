@@ -4,7 +4,7 @@ A netplay room for the [Dolphin emulator](https://dolphin-emu.org) that nobody h
 It passes button presses between players and runs **no emulation**, so a small server is enough.
 Players use the normal, unmodified Dolphin.
 
-**Current version:** relay 0.4 for **Dolphin 2609b**
+**Current version:** relay 0.4.1 for **Dolphin 2609b**
 
 | Guide | What is in it |
 |---|---|

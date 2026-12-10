@@ -52,6 +52,9 @@ public:
   using Socket = std::uintptr_t;
   static constexpr Socket NO_SOCKET = ~Socket{0};
 
+  static constexpr int MIN_DOWNLOAD_MBPS = 1;
+  static constexpr int MAX_DOWNLOAD_MBPS = 10;
+
   WebServer() = default;
   WebServer(const WebServer&) = delete;
   WebServer& operator=(const WebServer&) = delete;
@@ -59,6 +62,8 @@ public:
 
   bool Listen(unsigned short port, Login login, Handler handler, UploadTarget upload_target = {});
   void Poll();
+  void SetDownloadLimitMBps(int mbps);
+  int DownloadLimitMBps() const { return m_download_limit_mbps; }
 
 private:
   struct Connection
@@ -97,6 +102,7 @@ private:
   Handler m_handler;
   UploadTarget m_upload_target;
   unsigned short m_port = 0;
+  int m_download_limit_mbps = MAX_DOWNLOAD_MBPS;
   std::vector<Connection> m_connections;
   std::map<std::string, RateBucket> m_rate_buckets;
 };
