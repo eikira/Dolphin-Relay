@@ -1,0 +1,70 @@
+# The builds of release.yml, on your own machines (self-hosted runners): docs/BUILDING.html.
+# It ONLY runs when someone presses "Run workflow".
+name: Build and release (self-hosted)
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: "Build the Windows installer"
+        type: boolean
+        default: false
+      linux:
+        description: "Build the Linux (Debian 13) package"
+        type: boolean
+        default: false
+      macos:
+        description: "Build the macOS (Apple Silicon) bundle"
+        type: boolean
+        default: false
+      linux_debian12:
+        description: "Build Debian 12 (Bookworm) .deb package"
+        type: boolean
+        default: false
+      linux_ubuntu2404:
+        description: "Build Ubuntu 24.04 LTS .deb package"
+        type: boolean
+        default: false
+      linux_ubuntu2604:
+        description: "Build Ubuntu 26.04 LTS .deb package"
+        type: boolean
+        default: false
+      linux_debian13_arm64:
+        description: "Build Debian 13 ARM64 .deb package"
+        type: boolean
+        default: false
+      linux_fedora:
+        description: "Build Fedora .rpm package"
+        type: boolean
+        default: false
+      linux_el9:
+        description: "Build Rocky Linux 9 / AlmaLinux 9 / RHEL 9 .rpm package"
+        type: boolean
+        default: false
+      linux_generic_tarball:
+        description: "Build portable Linux x86_64 tarball (Arch, openSUSE, etc.)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/release.yml
+    with:
+      windows: ${{ inputs.windows }}
+      linux: ${{ inputs.linux }}
+      macos: ${{ inputs.macos }}
+      linux_debian12: ${{ inputs.linux_debian12 }}
+      linux_ubuntu2404: ${{ inputs.linux_ubuntu2404 }}
+      linux_ubuntu2604: ${{ inputs.linux_ubuntu2604 }}
+      linux_debian13_arm64: ${{ inputs.linux_debian13_arm64 }}
+      linux_fedora: ${{ inputs.linux_fedora }}
+      linux_el9: ${{ inputs.linux_el9 }}
+      linux_generic_tarball: ${{ inputs.linux_generic_tarball }}
+      prepare_runner: '["self-hosted"]'
+      windows_runner: '["self-hosted","Windows","X64"]'
+      linux_runner: '["self-hosted","Linux","X64"]'
+      linux_arm64_runner: '["self-hosted","Linux","ARM64"]'
+      macos_runner: '["self-hosted","macOS","ARM64"]'
