@@ -12,7 +12,7 @@ notify() {
 
 if systemctl is-active --quiet dolphin-relay.service; then
   # Web Control is active -> stop background services and open the desktop window
-  systemctl stop dolphin-relay.service caddy.service 2>/dev/null || true
+  systemctl stop dolphin-relay.service 2>/dev/null || true
   "$here/stop-relay.sh" "$USER"
   sleep 0.5
   nohup "$here/start.sh" >/dev/null 2>&1 &
@@ -25,6 +25,6 @@ else
   fi
   "$here/stop-relay.sh" "$USER"
   sleep 0.5
-  systemctl start dolphin-relay.service caddy.service
+  systemctl start dolphin-relay.service
   notify "Switched to Web Control mode."
 fi

@@ -24,8 +24,16 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; }
 <h2>Setup</h2>
 <p>Run once as <code>root</code> on the server:</p>
 <div class="copy"><button type="button">Copy</button><pre><code>sudo /opt/dolphin-relay/setup-web.sh</code></pre></div>
-<p>The script asks for a domain name that points to the server (a free one from a dynamic DNS service works), then a name and password for the administrator. It sets up Caddy, which provides HTTPS, and starts the relay as a service. Then open <code>https://&lt;your-domain&gt;</code>. TCP ports 80 and 443 must reach the server. The page is not offered without a domain.</p>
-<p>To switch it off again:</p>
+<p>The script asks for a domain name that points to the server (a free one from a dynamic DNS service works), whether the relay is the <strong>main website</strong> of that domain, and a name and password for the administrator. It sets up Caddy, which provides HTTPS, and starts the relay as a service. TCP ports 80 and 443 must reach the server. The page is not offered without a domain.</p>
+<table>
+<tr><th>Main website?</th><th>The page opens at</th></tr>
+<tr><td>Yes (just press Enter)</td><td><code>https://&lt;your-domain&gt;</code>: typing the domain is enough</td></tr>
+<tr><td>No</td><td><code>https://&lt;your-domain&gt;:8443</code>, or the port you enter. Type the whole address. This port must reach the server too</td></tr>
+</table>
+<p>Run the script again to change the domain, port or password. A firewall at your server provider is yours to open; the script only opens <code>ufw</code> and <code>firewalld</code>.</p>
+<h3>Other websites on the same server</h3>
+<p>They keep running. The relay's site has its own file, <code>/etc/caddy/dolphin-relay.caddy</code>, and the main Caddyfile only gets one <code>import</code> line. If Caddy rejects the result, your files are put back. A copy of the Caddyfile from before the first run is kept as <code>/etc/caddy/Caddyfile.before-dolphin-relay</code>. If another site already uses your domain, it stays and the script asks for another port. If another program rewrites the whole Caddyfile later, run the script again. With another web server (such as nginx) on port 80 or 443, the script stops.</p>
+<p>To switch it off again (this removes only the relay's part of Caddy; Caddy keeps running):</p>
 <div class="copy"><button type="button">Copy</button><pre><code>sudo /opt/dolphin-relay/setup-web.sh off</code></pre></div>
 <p>You can also switch between Web Control and the Desktop window from the <strong>Toggle Dolphin-Relay Mode</strong> icon on the <code>dolphin</code> desktop.</p>
 <h2>Users</h2>

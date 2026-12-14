@@ -2,6 +2,11 @@
 
 ## 0.4.5
 - **Auto** button next to the Buffer box (in the window, and on the Linux web page): sets the buffer from the pings of the players who hold a controller
+- Linux web setup no longer interferes with other Caddy sites: own file plus one import line,
+  reload instead of restart, files put back if Caddy rejects them, only missing programs installed
+- Linux web setup asks whether the relay is the domain's main website, or which HTTPS port to use,
+  and takes another internal port if 8080 is in use
+- Fixed: the desktop mode switch and `setup-web.sh off` stopped Caddy, and with it every other site
 - The changes to Dolphin are now source files in `dolphin/` instead of a patch; the build stops if Dolphin changes one of the originals
 - Fixed: games in folders below the Files folder could not be chosen on the web page
 - Fixed: the web page showed the empty download link row before a link existed

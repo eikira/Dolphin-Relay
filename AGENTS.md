@@ -23,7 +23,7 @@ post-install step. Both are shared by all three Linux packages.
 - Players use the unmodified official Dolphin. The relay is built from the commit in
   `DOLPHIN_COMMIT` with its changes left uncommitted, or the version check fails.
 - No full copy of Dolphin in the repository.
-- Web control is Linux only.
+- Web control is Linux only. Its setup must never stop, restart or overwrite other Caddy sites.
 - Workflows run only by hand, with every system unticked, and create draft releases. Build steps
   live in `release.yml`; `release-self-hosted.yml` only calls it. A new system goes into both.
 - Keep `README.md`, `CHANGELOG.md`, the guides and this file current. Commands in user guides go
