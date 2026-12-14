@@ -1,5 +1,26 @@
 # Changes
 
+## 0.4.5
+- **Auto** button next to the Buffer box (in the window, and on the Linux web page): sets the buffer from the pings of the players who hold a controller
+- The changes to Dolphin are now source files in `dolphin/` instead of a patch; the build stops if Dolphin changes one of the originals
+- Fixed: games in folders below the Files folder could not be chosen on the web page
+- Fixed: the web page showed the empty download link row before a link existed
+- Fixed: on Windows the game list showed `Files\game.iso` instead of the file name
+- Fixed: upgrading the Fedora / EL9 package could leave the relay stopped (takes effect from the upgrade after this one)
+- Fixed: a malformed `X-Forwarded-For` header could crash the relay
+- Fixed: a partly written upload could be left in the Files folder when the disk was full
+- Removed unused code; the Linux desktop entries exist once instead of three times
+- Documentation: web control is stated to be Linux only
+- The players list shows the relay's Dolphin version as `2609b-Relay` instead of `2609b-dirty`
+- **Run workflow** starts with no system ticked; a run with nothing ticked creates no release
+- Second workflow, **Build and release (self-hosted)**, builds the same systems on your own machines
+- Releases are created as drafts, with the changes of the version as their text
+- Linux: updating the portable version stops a running relay first; the Fedora, EL9 and portable
+  installs mark their desktop icons as trusted, like the Debian package
+- Removed the upgrade message for web control set up with 0.3
+- Platform files are in `linux/`, `macos/` and `windows/`; the guides are HTML pages with Copy
+  buttons
+
 ## 0.4.4
 - Fixed `linux-el9` (Rocky Linux 9 / AlmaLinux 9 / RHEL 9) build by installing and enabling `gcc-toolset-13` (Dolphin requires GCC 12+)
 - Fixed `linux-generic-tarball` build by using `debian:bookworm` (CMake 3.25 + glibc 2.36) instead of Ubuntu 22.04 (which only had CMake 3.22.1)

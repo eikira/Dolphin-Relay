@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building a release</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.55 system-ui, sans-serif; max-width: 50rem; margin: 2rem auto; padding: 0 1rem; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { margin-top: 2rem; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid #8886; padding: .35rem .6rem; text-align: left; vertical-align: top; }
+code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; }
+.copy { position: relative; border: 1px solid #8886; border-radius: 6px; margin: .8rem 0; }
+.copy pre { margin: 0; padding: .8rem 5rem .8rem .8rem; overflow-x: auto; }
+.copy button { position: absolute; top: .4rem; right: .4rem; font: inherit; font-size: .85rem; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>Building a release</h1>
+<p>Nothing is built by uploading or changing files. Only the button does it.</p>
+<ol>
+<li>Repository page &gt; <strong>Actions</strong> &gt; <strong>Build and release</strong> &gt; <strong>Run workflow</strong> &gt; tick the systems to build (none is ticked to begin with) &gt; <strong>Run workflow</strong>. With nothing ticked, nothing is built and no release is created.</li>
+<li>Wait. A green tick means done. Under <strong>Releases</strong> there is now a <strong>draft</strong> with the files and the changes of this version. Only you see it. Check it, then press the pencil and <strong>Publish release</strong>.</li>
+<li>On a red cross, open the run, open the failed step and copy the last lines of the log.</li>
+</ol>
+<p>A build downloads Dolphin's source, adds the relay, runs automated tests and only then uploads.</p>
+<p>Private repositories get a limited number of free build minutes per month, and Windows minutes count more than Linux ones (see GitHub: Settings &gt; Billing).</p>
+<h2>Building on your own machines (self-hosted)</h2>
+<p>There are two workflows with the same ten systems, none ticked:</p>
+<table>
+<tr><th>In <strong>Actions</strong></th><th>File in <code>.github/workflows/</code></th><th>Builds on</th></tr>
+<tr><td><strong>Build and release</strong></td><td><code>release.yml</code></td><td>GitHub's machines</td></tr>
+<tr><td><strong>Build and release (self-hosted)</strong></td><td><code>release-self-hosted.yml</code></td><td>Your machines</td></tr>
+</table>
+<p>The build steps are only in <code>release.yml</code>; the second file runs them on your machines. A new system goes into both files.</p>
+<h3>Protect your own machine (read before connecting one)</h3>
+<p>A self-hosted runner runs whatever a workflow tells it to. The registration token only decides which repository may give it jobs, not which workflow or who wrote it. On a public repository a stranger can fork it, add a workflow of their own that asks for <code>self-hosted</code>, and open a pull request. GitHub recommends self-hosted runners for private repositories only.</p>
+<p>If you connect one to a public repository:</p>
+<ol>
+<li><strong>Settings &gt; Actions &gt; General &gt; Approval for running fork pull request workflows from contributors</strong> &gt; <strong>Require approval for all external contributors</strong> &gt; <strong>Save</strong>. Do this before adding the runner. (The "Actions permissions" box above it is a different setting; it can stay on "Allow all".)</li>
+<li><strong>Never approve</strong> a stranger's pull request run without reading what it changes, above all in <code>.github/workflows/</code>. If unsure, do not approve. Ignoring or closing the request is safe.</li>
+<li>Add only people you trust with that machine as collaborators: they need no approval.</li>
+<li>Turn on two-factor authentication for your GitHub account.</li>
+<li>Run the runner only while building, preferably on a spare or virtual machine without personal files.</li>
+</ol>
+<p>With no runner connected, there is nothing of yours for anyone to reach. Others cannot press <strong>Run workflow</strong>, and builds in their forks run under their own account.</p>
+<p>Add a machine under <strong>Settings &gt; Actions &gt; Runners &gt; New self-hosted runner</strong> and follow the steps shown there. It needs only the machines for the systems you tick; an unticked system needs none.</p>
+<table>
+<tr><th>Runner</th><th>Needs</th></tr>
+<tr><td>Every runner</td><td>Git and the GitHub CLI (<code>gh</code>)</td></tr>
+<tr><td>Linux x86_64 (all Linux systems except ARM64)</td><td>Docker, usable by the runner's user</td></tr>
+<tr><td>Linux ARM64 (an ARM machine)</td><td>Docker, usable by the runner's user</td></tr>
+<tr><td>Windows</td><td>Visual Studio with C++, Python, PowerShell 7, Git Bash ahead of WSL on <code>PATH</code>, Inno Setup 6</td></tr>
+<tr><td>macOS (Apple Silicon)</td><td>Xcode command line tools, Homebrew, Python 3</td></tr>
+</table>
+<ul>
+<li>The small first job, which creates the release page, runs on any of your runners.</li>
+<li>Each build downloads Dolphin again; allow about 20 GB of free space.</li>
+<li>The Windows build empties <code>C:\drb</code>, and the macOS build <code>/tmp/drb</code>, before it starts. Keep nothing there.</li>
+<li>The tests use port 2626. Close a relay running on the same Windows or macOS machine first.</li>
+<li>If no runner fits a job, it waits in the queue until one appears.</li>
+</ul>
+<h2>A new Dolphin version</h2>
+<ol>
+<li>Edit <code>DOLPHIN_TAG</code> (for example <code>2611</code>).</li>
+<li>Edit <code>DOLPHIN_COMMIT</code>: on github.com/dolphin-emu/dolphin open <strong>Tags</strong>, click the short code next to that tag and copy the full 40-character commit ID.</li>
+<li>Raise the patch number in <code>VERSION</code> (for example <code>0.4.5</code> to <code>0.4.6</code>); every build must have a higher version so Windows and Debian installers upgrade cleanly.</li>
+<li>Run the workflow.</li>
+</ol>
+<p>If the build stops with "Dolphin changed …", Dolphin changed a file that has a copy in <code>dolphin/</code>. Merge Dolphin's change into that copy, then put the new ID of the original into <code>dolphin/originals.txt</code>. In a Dolphin checkout this shows the ID (put the file's path in place of <code>&lt;path&gt;</code>):</p>
+<div class="copy"><button type="button">Copy</button><pre><code>git rev-parse HEAD:&lt;path&gt;</code></pre></div>
+<h2>What is where</h2>
+<table>
+<tr><th>Path</th><th>Content</th></tr>
+<tr><td><code>relay/</code></td><td>The relay: <code>RelayCore</code> (no window), <code>Main.cpp</code> (window), <code>Test.cpp</code></td></tr>
+<tr><td><code>dolphin/</code></td><td>The Dolphin files changed for the relay, and the IDs of the originals</td></tr>
+<tr><td><code>prepare.py</code></td><td>Fetches Dolphin and adds the two items above</td></tr>
+<tr><td><code>tests/</code></td><td>Automated test with made-up game files</td></tr>
+<tr><td><code>linux/</code></td><td>Linux packages and the web control scripts (Linux only)</td></tr>
+<tr><td><code>macos/</code></td><td>The macOS app bundle</td></tr>
+<tr><td><code>windows/</code></td><td>The Windows installer</td></tr>
+</table>
+<script>
+function fallback(text) {
+  const area = document.createElement('textarea');
+  area.value = text;
+  document.body.appendChild(area);
+  area.select();
+  const done = document.execCommand('copy');
+  area.remove();
+  return done ? Promise.resolve() : Promise.reject();
+}
+document.querySelectorAll('.copy button').forEach(function (button) {
+  button.addEventListener('click', function () {
+    const text = button.parentElement.querySelector('pre').textContent;
+    const copied = navigator.clipboard
+      ? navigator.clipboard.writeText(text).catch(function () { return fallback(text); })
+      : fallback(text);
+    copied.then(function () { button.textContent = 'Copied'; },
+                function () { button.textContent = 'Select and copy'; })
+      .then(function () { setTimeout(function () { button.textContent = 'Copy'; }, 2000); });
+  });
+});
+</script>
+</body>
+</html>

@@ -4,7 +4,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <fstream>
 #include <memory>
 #include <thread>
 
@@ -30,7 +29,7 @@ struct FakePlayer final : NetPlay::NetPlayUI
   std::unique_ptr<NetPlay::NetPlayClient> client;
   std::atomic<int> started = 0, stopped = 0, booted = 0;
   std::mutex mutex;
-  std::string chat, errors;
+  std::string chat;
 
   void BootGame(const std::string&, std::unique_ptr<BootSessionData>) override { ++booted; }
   void StopGame() override {}
@@ -52,7 +51,7 @@ struct FakePlayer final : NetPlay::NetPlayUI
   void OnHostInputAuthorityChanged(bool) override {}
   void OnDesync(u32, const std::string&) override {}
   void OnConnectionLost() override {}
-  void OnConnectionError(const std::string& m) override { errors += m; }
+  void OnConnectionError(const std::string&) override {}
   void OnTraversalError(Common::TraversalClient::FailureReason) override {}
   void OnTraversalStateChanged(Common::TraversalClient::State) override {}
   void OnGameStartAborted() override {}
@@ -82,6 +81,9 @@ struct FakePlayer final : NetPlay::NetPlayUI
   void SetChunkedProgress(int, u64) override {}
   void SetHostWiiSyncData(std::vector<u64>, std::string) override {}
 };
+
+static_assert(Relay::BufferForPings(100, 35) == 11);
+static_assert(Relay::BufferForPings(0, 0) == 2);
 
 static int s_failures = 0;
 static void Check(bool ok, const char* what)
@@ -144,7 +146,7 @@ int main(int argc, char** argv)
       p->game = std::make_shared<const UICommon::GameFile>(game_path);
       p->client = std::make_unique<NetPlay::NetPlayClient>(
           "127.0.0.1", static_cast<u16>(argc > 4 ? std::stoi(argv[4]) : 2626), p.get(), name,
-                                                           NetPlay::NetTraversalConfig{});
+          NetPlay::NetTraversalConfig{});
       demo.push_back(std::move(p));
     }
     std::this_thread::sleep_for(std::chrono::seconds(argc > 5 ? std::stoi(argv[5]) : 9));
@@ -236,10 +238,18 @@ int main(int argc, char** argv)
                  });
         }),
         "five players, all report the same game");
+  Check(Wait([&] {
+          return std::ranges::any_of(players[0]->client->GetPlayers(), [](const auto* p) {
+            return p->pid == 1 && p->revision.find("-dirty") == std::string::npos;
+          });
+        }),
+        "the relay's version in the players list has no -dirty");
 
   const auto pads = server->GetPadMapping();
   Check(pads == NetPlay::PadMappingArray{2, 3, 4, 5}, "GameCube ports 1-4 go to the first four");
   Check(server->GetWiimoteMapping() == NetPlay::PadMappingArray{}, "no Wii Remotes assigned");
+  const u32 suggested = relay.SuggestedBuffer();
+  Check(suggested >= 2 && suggested <= 6, "buffer suggested for players on the same machine");
 
   server->SetRoomLocked(true);
   Check(!join("Late"), "locked room refuses a new player");

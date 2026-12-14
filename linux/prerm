@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$1" = "upgrade" ] || [ "$1" = "remove" ]; then
+  if [ -f /etc/systemd/system/dolphin-relay.service ]; then
+    systemctl stop dolphin-relay.service 2>/dev/null || true
+  fi
+  /opt/dolphin-relay/stop-relay.sh dolphin
+fi

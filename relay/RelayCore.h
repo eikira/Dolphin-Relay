@@ -18,6 +18,8 @@
 
 namespace Relay
 {
+constexpr u32 MAX_BUFFER = 60;
+
 struct RoomOptions
 {
   std::string name = "Server";
@@ -27,6 +29,14 @@ struct RoomOptions
   std::string region = "EU";
   std::string password;
 };
+
+// Buffer that covers the trip from one player through the server to another: the two pings
+// halved and added, in steps of 8 ms (a game reading its controllers 120 times a second), rounded
+// up, plus 2 for jitter.
+constexpr u32 BufferForPings(u32 ping_a, u32 ping_b)
+{
+  return (ping_a + ping_b + 15) / 16 + 2;
+}
 
 class Core final : public NetPlay::NetPlayUI
 {
@@ -51,7 +61,8 @@ public:
   void Stop();
   void Say(const std::string& message);
   void SetBuffer(u32 frames);
-  u32 Buffer() const { return m_buffer; }
+  // Buffer for the players who hold a controller, from their pings. 0 if fewer than two do.
+  u32 SuggestedBuffer();
 
   std::filesystem::path SavesDir() const { return m_data_dir / "saves"; }
   std::filesystem::path SaveDirFor(const UICommon::GameFile& game) const;

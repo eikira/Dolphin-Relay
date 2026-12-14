@@ -179,6 +179,7 @@ try:
     check(http("api/state", user=FRIEND, address="198.51.100.4, 203.0.113.9")[0] == 429,
           "a made-up address in front does not help")
 
+    check(act("auto_buffer") != "", "auto buffer needs players with a controller")
     check(act("close") == "" and not state()["open"], "close room")
     check(act("open", name="Server", port=80, listed=False) != "", "bad port is refused")
     check(act("open", name="Server", port=ROOM, listed=True, session="") != "",
@@ -250,6 +251,7 @@ try:
     check(act("assign", kind="wiimotes", slot=0, pid=0) == "", "unassign")
     check(act("lock", value=True) == "" and state()["locked"], "lock")
     act("lock", value=False)
+    check(act("auto_buffer") == "" and 2 <= state()["buffer"] <= 6, "auto buffer")
     check(act("buffer", value=8) == "" and state()["buffer"] == 8, "buffer")
     check(act("say", text="<b>hello</b>") == ""
           and any("<b>hello</b>" in line for line in state()["log"]), "chat message")

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.55 system-ui, sans-serif; max-width: 50rem; margin: 2rem auto; padding: 0 1rem; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { margin-top: 2rem; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid #8886; padding: .35rem .6rem; text-align: left; vertical-align: top; }
+code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; }
+.copy { position: relative; border: 1px solid #8886; border-radius: 6px; margin: .8rem 0; }
+.copy pre { margin: 0; padding: .8rem 5rem .8rem .8rem; overflow-x: auto; }
+.copy button { position: absolute; top: .4rem; right: .4rem; font: inherit; font-size: .85rem; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>Windows</h1>
+<ol>
+<li>Download <code>Dolphin-Relay-...-Setup.exe</code> from <strong>Releases</strong> and run it. The installer is not signed, so Windows may say it protected your PC: <strong>More info &gt; Run anyway</strong>.</li>
+<li>On first start Windows Firewall asks about network access: <strong>Allow</strong>.</li>
+</ol>
+<p>Settings, saves and the log are in <code>Dolphin-Relay</code> in your user folder.</p>
+<p>The Windows version is controlled through its window. It has no web control; that is <a href="WEB-CONTROL.html">only in the Linux version</a>.</p>
+<h2>Who can reach it</h2>
+<table>
+<tr><th>Players</th><th>What is needed</th><th>Address to give them</th></tr>
+<tr><td>Same PC</td><td>nothing</td><td><code>127.0.0.1</code></td></tr>
+<tr><td>Same home network</td><td>firewall allowed</td><td>the PC's local IP ("IPv4 Address", see below)</td></tr>
+<tr><td>Internet</td><td>forward <strong>UDP 2626</strong> in your router to this PC</td><td><strong>Copy IP</strong></td></tr>
+</table>
+<p>To see the PC's local IP, run this in a terminal:</p>
+<div class="copy"><button type="button">Copy</button><pre><code>ipconfig</code></pre></div>
+<p>Players on the internet see your home IP address. Some internet providers do not allow incoming connections at all (carrier-grade NAT).</p>
+<script>
+function fallback(text) {
+  const area = document.createElement('textarea');
+  area.value = text;
+  document.body.appendChild(area);
+  area.select();
+  const done = document.execCommand('copy');
+  area.remove();
+  return done ? Promise.resolve() : Promise.reject();
+}
+document.querySelectorAll('.copy button').forEach(function (button) {
+  button.addEventListener('click', function () {
+    const text = button.parentElement.querySelector('pre').textContent;
+    const copied = navigator.clipboard
+      ? navigator.clipboard.writeText(text).catch(function () { return fallback(text); })
+      : fallback(text);
+    copied.then(function () { button.textContent = 'Copied'; },
+                function () { button.textContent = 'Select and copy'; })
+      .then(function () { setTimeout(function () { button.textContent = 'Copy'; }, 2000); });
+  });
+});
+</script>
+</body>
+</html>

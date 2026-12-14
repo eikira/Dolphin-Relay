@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // It listens on this machine only (127.0.0.1). For access from outside, a web server in front of
-// it (Caddy) provides HTTPS and the password.
+// it (Caddy) provides HTTPS. The login is checked by the program itself.
 #pragma once
 
 #include <chrono>
@@ -24,6 +24,7 @@ struct WebRequest
   std::map<std::string, std::string> headers;  // names are lower case
   std::string body;
   std::string body_file;  // set when the body was streamed to a file on disk
+  std::string address;    // who is connecting, as told by the web server in front; may be empty
   std::string user;       // filled in by the login check
   bool admin = false;     // filled in by the login check
 };
@@ -47,7 +48,7 @@ public:
   using Login = std::function<int(WebRequest&)>;
   // Optional: return a file path to stream the request body directly to disk,
   // or empty to buffer in memory (capped at 20 MB).
-  using UploadTarget = std::function<std::string(const WebRequest&, std::uint64_t content_length)>;
+  using UploadTarget = std::function<std::string(const WebRequest&)>;
   // Wide enough for a socket on every system; keeps the system headers out of this file.
   using Socket = std::uintptr_t;
   static constexpr Socket NO_SOCKET = ~Socket{0};
@@ -69,8 +70,6 @@ private:
   struct Connection
   {
     Socket socket = NO_SOCKET;
-    std::string peer_ip;
-    std::string client_ip;
     std::string in;
     std::string out;
     std::size_t sent = 0;

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using Dolphin-Relay</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.55 system-ui, sans-serif; max-width: 50rem; margin: 2rem auto; padding: 0 1rem; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { margin-top: 2rem; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid #8886; padding: .35rem .6rem; text-align: left; vertical-align: top; }
+code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; }
+.copy { position: relative; border: 1px solid #8886; border-radius: 6px; margin: .8rem 0; }
+.copy pre { margin: 0; padding: .8rem 5rem .8rem .8rem; overflow-x: auto; }
+.copy button { position: absolute; top: .4rem; right: .4rem; font: inherit; font-size: .85rem; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>Using Dolphin-Relay</h1>
+<h2>Players: how to join</h2>
+<p>Dolphin <strong>2609b</strong> (the same version as the relay) and the same game file as the others. <code>Tools &gt; Start NetPlay &gt; Connect</code>, connection type <strong>Direct Connection</strong>, the relay's IP, port <strong>2626</strong>.</p>
+<h2>Running a session</h2>
+<p>These steps use the relay's window. On Linux only, the same can also be done from a browser with <a href="WEB-CONTROL.html">web control</a>.</p>
+<ol>
+<li>Put games in the Files folder (Linux: <code>/home/dolphin/Files</code>, Windows: <code>Dolphin-Relay\Files</code> in your user folder) and press <strong>Rescan</strong>. <strong>Files Folder…</strong> picks another one.</li>
+<li>Double-click a game to select it.</li>
+<li>Wait for players. <strong>Copy IP</strong> copies the public address to send to them.</li>
+<li><strong>Start Game</strong>.</li>
+</ol>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>Stop Game</td><td>Everyone returns to the lobby, with a chat message</td></tr>
+<tr><td>Select Game (while running)</td><td>Stops the game and announces the new one</td></tr>
+<tr><td>Close Room / Restart Relay</td><td>Disconnects everyone</td></tr>
+<tr><td>Kick, Lock room</td><td>Remove a player, stop new players joining</td></tr>
+<tr><td>Buffer</td><td>Higher: fewer stutters, more input delay</td></tr>
+<tr><td>Auto (next to Buffer)</td><td>Sets the buffer from the pings, see below</td></tr>
+<tr><td>List in server browser</td><td>Off by default. The password only hides the address in the public list</td></tr>
+<tr><td>Open Log File</td><td>The log to send when something goes wrong</td></tr>
+</table>
+<p>Name, port and server list settings can only be changed while the room is closed. Nobody can join while a game is running.</p>
+<h2>Buffer</h2>
+<p>The buffer is how many controller readings are held back to cover the network. Too low and the game runs slowly or stutters; too high and buttons react late.</p>
+<p><strong>Auto</strong> looks only at players who hold a GameCube port or a Wii Remote, takes the two highest pings, and sets</p>
+<p>(ping 1 + ping 2) / 2, divided by 8 ms, rounded up, plus 2</p>
+<p>For pings of 100 ms and 35 ms that is 11. The 8 ms assumes a game that reads its controllers 120 times a second, as many do. It runs only when you press it: press it again after players or ports change, and raise the number by hand if the game still stutters. Wait a few seconds after someone joins, so the ping is measured. With fewer than two players holding a controller nobody waits for anyone, and the buffer is left as it is.</p>
+<h2>Controllers</h2>
+<p>Joiners automatically get a free <strong>GameCube</strong> port. Wii Remotes are assigned by hand in the <strong>Wii Remote</strong> row. A fifth person watches. If a player with a controller drops out during a game, the game ends for everyone and the room stays open.</p>
+<h2>Saves</h2>
+<p><strong>The relay does not keep game progress.</strong> Every game starts from the save stored on the relay, or from a blank one. Anything unlocked or won during a session is gone when the game ends. Players' own saves are not touched (Dolphin puts the received copy in <code>WiiNetPlayTemp</code> / <code>GC\NetPlayTemp</code>).</p>
+<p>To play with everything unlocked:</p>
+<ul>
+<li><strong>Wii:</strong> in Dolphin, right-click the game, <strong>Export Wii Save</strong>. The <code>data.bin</code> is at the bottom of the folders it creates. Select the game in the relay, <strong>Import Save</strong>.</li>
+<li><strong>GameCube:</strong> <strong>Import Save</strong> with the <code>.gci</code> file.</li>
+</ul>
+<p>The save must be from the same region of the game. <strong>Open Saves Folder</strong> opens the folder of the selected game; click the empty part of the list to unselect and open the main saves folder.</p>
+<h2>Cheats and settings</h2>
+<ul>
+<li>Action Replay and Gecko cheats are switched off for everyone.</li>
+<li>Game <strong>patches</strong> (game properties, "Patches" tab) are not affected by that switch. One player's patch only changes that player's game and can cause a <strong>desync</strong>. Untick patches if you see one.</li>
+<li>The relay decides the Wii system settings for everyone: PAL60 on, widescreen on, Dolphin's default language. There is no switch for these yet.</li>
+<li>A slow PC slows the game for everybody.</li>
+</ul>
+<script>
+function fallback(text) {
+  const area = document.createElement('textarea');
+  area.value = text;
+  document.body.appendChild(area);
+  area.select();
+  const done = document.execCommand('copy');
+  area.remove();
+  return done ? Promise.resolve() : Promise.reject();
+}
+document.querySelectorAll('.copy button').forEach(function (button) {
+  button.addEventListener('click', function () {
+    const text = button.parentElement.querySelector('pre').textContent;
+    const copied = navigator.clipboard
+      ? navigator.clipboard.writeText(text).catch(function () { return fallback(text); })
+      : fallback(text);
+    copied.then(function () { button.textContent = 'Copied'; },
+                function () { button.textContent = 'Select and copy'; })
+      .then(function () { setTimeout(function () { button.textContent = 'Copy'; }, 2000); });
+  });
+});
+</script>
+</body>
+</html>

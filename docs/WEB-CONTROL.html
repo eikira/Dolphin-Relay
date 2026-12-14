@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Web control (Linux only)</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.55 system-ui, sans-serif; max-width: 50rem; margin: 2rem auto; padding: 0 1rem; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { margin-top: 2rem; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid #8886; padding: .35rem .6rem; text-align: left; vertical-align: top; }
+code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; }
+.copy { position: relative; border: 1px solid #8886; border-radius: 6px; margin: .8rem 0; }
+.copy pre { margin: 0; padding: .8rem 5rem .8rem .8rem; overflow-x: auto; }
+.copy button { position: absolute; top: .4rem; right: .4rem; font: inherit; font-size: .85rem; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>Web control (Linux only)</h1>
+<p><strong>Web control exists only in the Linux version.</strong> Windows and macOS have no web control: no setup, no toggle and no browser page. There the relay is controlled through its window.</p>
+<p>The web page runs the relay when there is no screen on the server.</p>
+<h2>Setup</h2>
+<p>Run once as <code>root</code> on the server:</p>
+<div class="copy"><button type="button">Copy</button><pre><code>sudo /opt/dolphin-relay/setup-web.sh</code></pre></div>
+<p>The script asks for a domain name that points to the server (a free one from a dynamic DNS service works), then a name and password for the administrator. It sets up Caddy, which provides HTTPS, and starts the relay as a service. Then open <code>https://&lt;your-domain&gt;</code>. TCP ports 80 and 443 must reach the server. The page is not offered without a domain.</p>
+<p>To switch it off again:</p>
+<div class="copy"><button type="button">Copy</button><pre><code>sudo /opt/dolphin-relay/setup-web.sh off</code></pre></div>
+<p>You can also switch between Web Control and the Desktop window from the <strong>Toggle Dolphin-Relay Mode</strong> icon on the <code>dolphin</code> desktop.</p>
+<h2>Users</h2>
+<p>Two roles:</p>
+<ul>
+<li><strong>Administrator</strong> — full access, and can add or remove other users.</li>
+<li><strong>User</strong> — can do everything with files, saves and the room, including its port, and change their own password, but cannot manage users.</li>
+</ul>
+<p>There is one administrator, who cannot be removed; run <code>setup-web.sh</code> again to replace them. Passwords need at least 12 characters. Each user can update their own password from the <strong>Change password</strong> section on the page, and sign out cleanly with <strong>Log out</strong>.</p>
+<h2>What the page can do</h2>
+<p>Select and rescan games, upload and delete files, create, view and revoke 6-hour download links, set the download speed limit (1–10 MB/s), start and stop, players with ping, kick, lock, buffer (with Auto), GameCube ports and Wii Remotes, chat and log, upload and remove saves, open and close the room, room settings, restart, change password, log out.</p>
+<p>Upload game files on the page (up to 10 GB), or copy them to <code>/home/dolphin/Files</code> with WinSCP and press <strong>Rescan</strong>. Download links and deleting work for files directly in that folder, not in folders below it.</p>
+<script>
+function fallback(text) {
+  const area = document.createElement('textarea');
+  area.value = text;
+  document.body.appendChild(area);
+  area.select();
+  const done = document.execCommand('copy');
+  area.remove();
+  return done ? Promise.resolve() : Promise.reject();
+}
+document.querySelectorAll('.copy button').forEach(function (button) {
+  button.addEventListener('click', function () {
+    const text = button.parentElement.querySelector('pre').textContent;
+    const copied = navigator.clipboard
+      ? navigator.clipboard.writeText(text).catch(function () { return fallback(text); })
+      : fallback(text);
+    copied.then(function () { button.textContent = 'Copied'; },
+                function () { button.textContent = 'Select and copy'; })
+      .then(function () { setTimeout(function () { button.textContent = 'Copy'; }, 2000); });
+  });
+});
+</script>
+</body>
+</html>

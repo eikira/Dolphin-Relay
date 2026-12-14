@@ -198,16 +198,12 @@ void WebServer::Poll()
 {
   while (m_connections.size() < MAX_CONNECTIONS && Readable(m_listener))
   {
-    ENetAddress peer{};
-    const ENetSocket socket = enet_socket_accept(Native(m_listener), &peer);
+    const ENetSocket socket = enet_socket_accept(Native(m_listener), nullptr);
     if (socket == ENET_SOCKET_NULL)
       break;
     enet_socket_set_option(socket, ENET_SOCKOPT_NONBLOCK, 1);
-    char ip_buf[64]{};
-    enet_address_get_host_ip(&peer, ip_buf, sizeof(ip_buf));
     Connection conn;
     conn.socket = static_cast<Socket>(socket);
-    conn.peer_ip = ip_buf;
     conn.since = std::chrono::steady_clock::now();
     m_connections.push_back(std::move(conn));
   }
@@ -236,8 +232,7 @@ std::size_t WebServer::TakeBandwidth(const std::string& ip, std::size_t wanted)
   const double rate_limit = static_cast<double>(mbps) * BYTES_PER_MIB;
   const double burst = std::min(MAX_DOWNLOAD_BURST, rate_limit);
   const auto now = std::chrono::steady_clock::now();
-  const std::string& key = ip.empty() ? std::string("127.0.0.1") : ip;
-  auto [it, inserted] = m_rate_buckets.try_emplace(key, RateBucket{burst, now});
+  auto [it, inserted] = m_rate_buckets.try_emplace(ip, RateBucket{burst, now});
   if (!inserted)
   {
     const double elapsed = std::chrono::duration<double>(now - it->second.last).count();
@@ -272,6 +267,19 @@ bool WebServer::Serve(Connection& c)
     {
       c.out = Render(response);
     }
+  };
+
+  // The whole body is on disk. A file that could not be written completely is removed.
+  auto finish_upload = [&] {
+    c.upload_stream.close();
+    if (!c.upload_stream.fail())
+    {
+      prepare_response(m_handler(*c.request));
+      return;
+    }
+    std::error_code ec;
+    std::filesystem::remove(c.request->body_file, ec);
+    prepare_response({500, "text/plain", "could not store file"});
   };
 
   if (c.out.empty())
@@ -319,11 +327,7 @@ bool WebServer::Serve(Connection& c)
     {
       if (c.body_received < c.content_length)
         return true;  // wait for more upload bytes
-      c.upload_stream.close();
-      if (c.upload_stream.fail())
-        prepare_response({500, "text/plain", "could not store file"});
-      else
-        prepare_response(m_handler(*c.request));
+      finish_upload();
     }
     else if (c.out.empty())
     {
@@ -352,7 +356,7 @@ bool WebServer::Serve(Connection& c)
           WebRequest request;
           if (const int status = Admit(head, request); status != 200)
           {
-            const char* why = status == 401 ? "Log in. (After an update run setup-web.sh once.)" :
+            const char* why = status == 401 ? "Log in." :
                               status == 429 ? "Too many wrong passwords. Try again in 10 minutes." :
                                               "forbidden";
             c.out = Render({status, "text/plain", why});
@@ -361,51 +365,38 @@ bool WebServer::Serve(Connection& c)
           {
             c.request = std::move(request);
             c.content_length = static_cast<std::uint64_t>(length);
-            std::string forwarded = c.request->headers["x-forwarded-for"];
-            if (const auto comma = forwarded.rfind(','); comma != std::string::npos)
-              forwarded = forwarded.substr(comma + 1);
-            forwarded = Trim(forwarded);
-            c.client_ip = forwarded.empty() ? c.peer_ip : forwarded;
 
             std::string target;
             if (c.content_length > 0 && m_upload_target)
-              target = m_upload_target(*c.request, c.content_length);
+              target = m_upload_target(*c.request);
 
             if (!target.empty())
             {
-              if (c.content_length > MAX_UPLOAD_BODY)
+              c.upload_stream.open(target, std::ios::binary | std::ios::trunc);
+              if (!c.upload_stream.is_open())
               {
-                c.out = Render({413, "text/plain", "too large"});
+                c.out = Render({500, "text/plain", "could not store file"});
               }
               else
               {
-                c.upload_stream.open(target, std::ios::binary | std::ios::trunc);
-                if (!c.upload_stream.is_open())
+                c.request->body_file = target;
+                const std::size_t already = c.in.size() - end - 4;
+                const std::size_t take = static_cast<std::size_t>(
+                    std::min<std::uint64_t>(c.content_length, already));
+                if (take > 0)
                 {
-                  c.out = Render({500, "text/plain", "could not store file"});
+                  c.upload_stream.write(c.in.data() + end + 4, static_cast<std::streamsize>(take));
+                  if (c.upload_stream.fail())
+                    c.out = Render({500, "text/plain", "could not store file"});
+                  else
+                    c.body_received = take;
                 }
-                else
+                c.in.clear();
+                if (c.out.empty())
                 {
-                  c.request->body_file = target;
-                  const std::size_t already = c.in.size() - end - 4;
-                  const std::size_t take = static_cast<std::size_t>(
-                      std::min<std::uint64_t>(c.content_length, already));
-                  if (take > 0)
-                  {
-                    c.upload_stream.write(c.in.data() + end + 4, static_cast<std::streamsize>(take));
-                    if (c.upload_stream.fail())
-                      c.out = Render({500, "text/plain", "could not store file"});
-                    else
-                      c.body_received = take;
-                  }
-                  c.in.clear();
-                  if (c.out.empty())
-                  {
-                    if (c.body_received < c.content_length)
-                      return true;
-                    c.upload_stream.close();
-                    prepare_response(m_handler(*c.request));
-                  }
+                  if (c.body_received < c.content_length)
+                    return true;
+                  finish_upload();
                 }
               }
             }
@@ -457,7 +448,7 @@ bool WebServer::Serve(Connection& c)
     }
 
     const std::size_t avail = c.download_buffer.size() - c.download_offset;
-    const std::size_t allowed = TakeBandwidth(c.client_ip, avail);
+    const std::size_t allowed = TakeBandwidth(c.request->address, avail);
     if (allowed == 0)
       return true;
 
@@ -516,6 +507,11 @@ int WebServer::Admit(const std::string& head, WebRequest& request) const
   // Changing anything needs a header that other web sites cannot send without permission.
   if (request.method == "POST" && request.headers["x-dolphin-relay"] != "1")
     return 403;
+
+  // The web server in front (Caddy) tells who is connecting; the last entry is its own.
+  const std::string& forwarded = request.headers["x-forwarded-for"];
+  const auto comma = forwarded.rfind(',');
+  request.address = Trim(comma == std::string::npos ? forwarded : forwarded.substr(comma + 1));
 
   return m_login(request);
 }

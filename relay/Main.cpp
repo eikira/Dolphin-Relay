@@ -7,9 +7,11 @@
 #include <deque>
 #include <iostream>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 #include <QApplication>
 #include <QCheckBox>
@@ -50,7 +52,6 @@
 #include "Common/MsgHandler.h"
 #include "Common/StringUtil.h"
 #include "Common/Version.h"
-#include "DiscIO/Enums.h"
 #include "DolphinRelay/RelayCore.h"
 #include "DolphinRelay/Users.h"
 #include "DolphinRelay/Web.h"
@@ -108,6 +109,12 @@ static QString UsersFile(const QString& data_dir)
   return data_dir + QStringLiteral("/web-users.json");
 }
 
+// A file that is still being uploaded.
+static bool IsUploadTemp(const QString& name)
+{
+  return name.startsWith(QStringLiteral(".upload-")) && name.endsWith(QStringLiteral(".tmp"));
+}
+
 class Window final : public QWidget
 {
 public:
@@ -146,9 +153,7 @@ public:
   {
     if (!m_web.Listen(port, [this](Relay::WebRequest& r) { return Login(r); },
                       [this](const Relay::WebRequest& r) { return HandleWeb(r); },
-                      [this](const Relay::WebRequest& r, std::uint64_t length) {
-                        return PrepareUpload(r, length);
-                      }))
+                      [this](const Relay::WebRequest& r) { return PrepareUpload(r); }))
     {
       Log(QStringLiteral("Web control: port %1 is not available.").arg(port));
       return false;
@@ -303,8 +308,12 @@ private:
     player_row->addWidget(m_locked);
     player_row->addStretch();
     player_row->addWidget(new QLabel(QStringLiteral("Buffer")));
+    Button(QStringLiteral("Auto"), player_row, [this] {
+      if (const QString error = AutoBuffer(); !error.isEmpty())
+        Warn(error);
+    })->setToolTip(QStringLiteral("Set the buffer from the pings of the players with a controller"));
     m_buffer = new QSpinBox;
-    m_buffer->setRange(1, 60);
+    m_buffer->setRange(1, static_cast<int>(Relay::MAX_BUFFER));
     m_buffer->setValue(5);
     connect(m_buffer, &QSpinBox::valueChanged, this,
             [this](int value) { m_core->SetBuffer(value); });
@@ -677,18 +686,41 @@ private:
         static_cast<NetPlay::PlayerId>(m_players->item(row, 0)->data(Qt::UserRole).toInt()));
   }
 
+  // Returns why nothing was set, or nothing on success.
+  QString AutoBuffer()
+  {
+    const u32 frames = m_core->SuggestedBuffer();
+    if (frames == 0)
+      return QStringLiteral("Auto buffer needs at least two players with a controller.");
+    m_buffer->setValue(static_cast<int>(frames));
+    SaveSettings();
+    Log(QStringLiteral("Auto buffer: %1").arg(frames));
+    return {};
+  }
+
+  // kind 0: GameCube ports, 1: Wii Remotes. All empty while the room is closed.
+  NetPlay::PadMappingArray Mapping(int kind)
+  {
+    if (!m_core->IsOpen())
+      return {};
+    return kind == 0 ? m_core->Server()->GetPadMapping() : m_core->Server()->GetWiimoteMapping();
+  }
+
+  // The room must be open.
+  void SetMapping(int kind, int slot, int pid)
+  {
+    auto mapping = Mapping(kind);
+    mapping[slot] = static_cast<NetPlay::PlayerId>(pid);
+    if (kind == 0)
+      m_core->Server()->SetPadMapping(mapping);
+    else
+      m_core->Server()->SetWiimoteMapping(mapping);
+  }
+
   void Assign(int kind, int slot)
   {
-    if (!m_core->IsOpen() || m_core->Server()->IsGameRunning())
-      return;
-    auto* server = m_core->Server();
-    auto mapping = kind == 0 ? server->GetPadMapping() : server->GetWiimoteMapping();
-    mapping[slot] =
-        static_cast<NetPlay::PlayerId>(m_ports[kind][slot]->currentData().toInt());
-    if (kind == 0)
-      server->SetPadMapping(mapping);
-    else
-      server->SetWiimoteMapping(mapping);
+    if (m_core->IsOpen() && !m_core->Server()->IsGameRunning())
+      SetMapping(kind, slot, m_ports[kind][slot]->currentData().toInt());
   }
 
   void Send()
@@ -710,15 +742,10 @@ private:
     if (request.path == "/api/logout")
       return 401;
 
-    // The web server in front (Caddy) tells who is connecting; the last entry is its own.
-    std::string address = request.headers["x-forwarded-for"];
-    if (const auto comma = address.rfind(','); comma != std::string::npos)
-      address = address.substr(address.find_first_not_of(' ', comma + 1));
-
     QString name;
     bool admin = false;
     const auto result =
-        m_users.Check(request.headers["authorization"], address, &name, &admin);
+        m_users.Check(request.headers["authorization"], request.address, &name, &admin);
     if (result == Relay::Users::Result::LockedOut)
       return 429;
     if (result != Relay::Users::Result::Ok)
@@ -776,11 +803,9 @@ private:
     std::erase_if(m_download_tokens, [now](const auto& item) { return item.second.expires <= now; });
   }
 
-  std::string PrepareUpload(const Relay::WebRequest& request, std::uint64_t length)
+  std::string PrepareUpload(const Relay::WebRequest& request)
   {
     if (request.method != "POST" || request.path != "/api/file")
-      return {};
-    if (length > 10ULL * 1024 * 1024 * 1024)
       return {};
     const auto name = request.query.find("name");
     if (name == request.query.end() || SafeFileName(Q(name->second)).isEmpty())
@@ -823,7 +848,7 @@ private:
       if (!json.isObject())
         return {400, "text/plain", "bad request"};
       QJsonObject extra;
-      const QString error = Action(request, json.object(), &extra);
+      const QString error = Action(request, json.object(), extra);
       Refresh();
       extra[QStringLiteral("error")] = error;
       return ReplyJson(std::move(extra));
@@ -888,7 +913,7 @@ private:
     for (const QFileInfo& info : entries)
     {
       const QString fname = info.fileName();
-      if (fname.startsWith(QStringLiteral(".upload-")) && fname.endsWith(QStringLiteral(".tmp")))
+      if (IsUploadTemp(fname))
         continue;
       const QString fpath = info.absoluteFilePath();
       const auto game = ListedGameByCanonical(info.canonicalFilePath());
@@ -960,11 +985,8 @@ private:
 
     for (int kind = 0; kind < 2; ++kind)
     {
-      const auto mapping = !open ? NetPlay::PadMappingArray{} :
-                           kind == 0 ? server->GetPadMapping() :
-                                       server->GetWiimoteMapping();
       QJsonArray ports;
-      for (const auto pid : mapping)
+      for (const auto pid : Mapping(kind))
         ports.append(static_cast<int>(pid));
       s[kind == 0 ? QStringLiteral("pads") : QStringLiteral("wiimotes")] = ports;
     }
@@ -1029,8 +1051,7 @@ private:
       return {};
     if (info.dir().canonicalPath() != root)
       return {};
-    const QString fname = info.fileName();
-    if (fname.startsWith(QStringLiteral(".upload-")) && fname.endsWith(QStringLiteral(".tmp")))
+    if (IsUploadTemp(info.fileName()))
       return {};
     return info;
   }
@@ -1045,7 +1066,7 @@ private:
   }
 
   QString Action(const Relay::WebRequest& who, const QJsonObject& request,
-                 QJsonObject* extra = nullptr)
+                 QJsonObject& extra)
   {
     const QString action = request[QStringLiteral("action")].toString();
     if (action == QStringLiteral("user_add") || action == QStringLiteral("user_remove"))
@@ -1106,11 +1127,8 @@ private:
       m_download_tokens[token] = {info.canonicalFilePath(), info.fileName(), expires};
       Announce(who, QStringLiteral("created a 6-hour download link for %1").arg(info.fileName()),
                false);
-      if (extra)
-      {
-        (*extra)[QStringLiteral("url")] = QStringLiteral("/download?token=") + Q(token);
-        (*extra)[QStringLiteral("expires_in")] = 6 * 3600;
-      }
+      extra[QStringLiteral("url")] = QStringLiteral("/download?token=") + Q(token);
+      extra[QStringLiteral("expires_in")] = 6 * 3600;
       return {};
     }
     if (action == QStringLiteral("delete_link"))
@@ -1187,6 +1205,8 @@ private:
       SaveSettings();
       return {};
     }
+    if (action == QStringLiteral("auto_buffer"))
+      return AutoBuffer();
     if (action == QStringLiteral("say"))
     {
       m_core->Say(request[QStringLiteral("text")].toString().trimmed().left(200).toStdString());
@@ -1223,13 +1243,7 @@ private:
       {
         return QStringLiteral("That player is no longer there.");
       }
-      const bool pads = kind == QStringLiteral("pads");
-      auto mapping = pads ? server->GetPadMapping() : server->GetWiimoteMapping();
-      mapping[slot] = static_cast<NetPlay::PlayerId>(pid);
-      if (pads)
-        server->SetPadMapping(mapping);
-      else
-        server->SetWiimoteMapping(mapping);
+      SetMapping(kind == QStringLiteral("pads") ? 0 : 1, slot, pid);
       return {};
     }
     if (action == QStringLiteral("close"))
@@ -1409,9 +1423,7 @@ private:
     // Controller ports
     for (int kind = 0; kind < 2; ++kind)
     {
-      const auto mapping = !open ? NetPlay::PadMappingArray{} :
-                           kind == 0 ? server->GetPadMapping() :
-                                       server->GetWiimoteMapping();
+      const auto mapping = Mapping(kind);
       for (int slot = 0; slot < 4; ++slot)
       {
         QComboBox* combo = m_ports[kind][slot];

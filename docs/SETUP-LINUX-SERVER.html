@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Debian 13 server from scratch</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.55 system-ui, sans-serif; max-width: 50rem; margin: 2rem auto; padding: 0 1rem; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { margin-top: 2rem; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid #8886; padding: .35rem .6rem; text-align: left; vertical-align: top; }
+code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; }
+.copy { position: relative; border: 1px solid #8886; border-radius: 6px; margin: .8rem 0; }
+.copy pre { margin: 0; padding: .8rem 5rem .8rem .8rem; overflow-x: auto; }
+.copy button { position: absolute; top: .4rem; right: .4rem; font: inherit; font-size: .85rem; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>Debian 13 server from scratch</h1>
+<p>Commands are for PuTTY, logged in as <code>root</code>.</p>
+<h2>1. Basic packages</h2>
+<div class="copy"><button type="button">Copy</button><pre><code>apt update
+apt install -y xfce4 xfce4-terminal dbus-x11 dbus-user-session tigervnc-standalone-server tigervnc-tools htop unzip thunar-archive-plugin xarchiver 7zip falkon
+adduser dolphin
+runuser -l dolphin -c vncpasswd</code></pre></div>
+<table>
+<tr><th>Package</th><th>What it is for</th></tr>
+<tr><td>xfce4, xfce4-terminal</td><td>Light desktop and its terminal</td></tr>
+<tr><td>dbus-x11, dbus-user-session</td><td>Background services for the desktop</td></tr>
+<tr><td>tigervnc-...</td><td>Remote desktop</td></tr>
+<tr><td>htop</td><td>CPU and memory use</td></tr>
+<tr><td>unzip</td><td>Unpacks zip files in the terminal (below the table)</td></tr>
+<tr><td>thunar-archive-plugin, xarchiver, 7zip</td><td>Right-click, Extract Here</td></tr>
+<tr><td>falkon</td><td>Web browser (optional; close it when you are done, it uses memory)</td></tr>
+</table>
+<p>To unpack a zip file in the terminal (put the file's name between the quotes):</p>
+<div class="copy"><button type="button">Copy</button><pre><code>unzip "file name.zip"</code></pre></div>
+<h2>2. Swap (emergency memory)</h2>
+<p>Check how much there is:</p>
+<div class="copy"><button type="button">Copy</button><pre><code>free -h</code></pre></div>
+<p>Only if Swap shows <code>0B</code>:</p>
+<div class="copy"><button type="button">Copy</button><pre><code>fallocate -l 1G /swapfile &amp;&amp; chmod 600 /swapfile &amp;&amp; mkswap /swapfile &amp;&amp; swapon /swapfile &amp;&amp; echo '/swapfile none swap sw 0 0' &gt;&gt; /etc/fstab</code></pre></div>
+<h2>3. Remote desktop at every boot</h2>
+<p>Paste the whole block:</p>
+<div class="copy"><button type="button">Copy</button><pre><code>cat &gt; /etc/systemd/system/vnc-dolphin.service &lt;&lt;'END'
+[Unit]
+Description=VNC desktop for user dolphin
+After=network.target
+
+[Service]
+User=dolphin
+PAMName=login
+WorkingDirectory=/home/dolphin
+ExecStart=/usr/bin/tigervncserver :1 -fg -localhost yes -geometry 1280x720 -xstartup /usr/bin/startxfce4
+ExecStop=/usr/bin/tigervncserver -kill :1
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+END
+systemctl daemon-reload
+systemctl enable --now vnc-dolphin
+systemctl set-default multi-user.target</code></pre></div>
+<p>The desktop only listens inside the server (<code>-localhost yes</code>), so connect through SSH:</p>
+<ul>
+<li>PuTTY: <code>Connection &gt; SSH &gt; Tunnels</code>, source port <code>5901</code>, destination <code>localhost:5901</code>, <strong>Add</strong>, save the session and log in.</li>
+<li>TigerVNC Viewer on Windows: connect to this address:
+<div class="copy"><button type="button">Copy</button><pre><code>localhost:5901</code></pre></div></li>
+</ul>
+<h2>4. Install the relay</h2>
+<ol>
+<li>On your PC, download the <code>.deb</code> file from <strong>Releases</strong>.</li>
+<li>With WinSCP, copy it to the folder <code>/home/dolphin/</code> on the server.</li>
+<li>In PuTTY, logged in as <code>root</code>, paste this (right-click pastes) and press Enter:
+<div class="copy"><button type="button">Copy</button><pre><code>apt install -y /home/dolphin/dolphin-relay_*_amd64.deb</code></pre></div></li>
+</ol>
+<p>That is all. It fetches everything the relay needs by itself. A note about an "unsandboxed" download is harmless. Start the relay with its desktop icon.</p>
+<p><strong>Updating:</strong> close the relay and do the same three steps. Games, saves and settings stay.</p>
+<p>Double-clicking the <code>.deb</code> on a new server does nothing: Debian with XFCE has no tool for that.</p>
+<h3>Optional: install updates by right-click</h3>
+<p>Not needed for the relay. Only if you would rather not use PuTTY for updates; set it up once.</p>
+<ol>
+<li>In PuTTY:
+<div class="copy"><button type="button">Copy</button><pre><code>apt install -y pkexec</code></pre></div></li>
+<li>On the remote desktop, in the file manager: <strong>Edit &gt; Configure custom actions &gt; +</strong>
+<ul>
+<li>Name: <code>Install package</code></li>
+<li>Command:
+<div class="copy"><button type="button">Copy</button><pre><code>xfce4-terminal --hold -x pkexec apt install -y %f</code></pre></div></li>
+<li>Appearance Conditions tab: File Pattern <code>*.deb</code>, tick only <strong>Other Files</strong></li>
+</ul></li>
+</ol>
+<p>After that: close the relay, right-click the <code>.deb</code>, <strong>Install package</strong>, enter the root password.</p>
+<p>The package also adds a rule so the "color managed device" password popup does not appear.</p>
+<script>
+function fallback(text) {
+  const area = document.createElement('textarea');
+  area.value = text;
+  document.body.appendChild(area);
+  area.select();
+  const done = document.execCommand('copy');
+  area.remove();
+  return done ? Promise.resolve() : Promise.reject();
+}
+document.querySelectorAll('.copy button').forEach(function (button) {
+  button.addEventListener('click', function () {
+    const text = button.parentElement.querySelector('pre').textContent;
+    const copied = navigator.clipboard
+      ? navigator.clipboard.writeText(text).catch(function () { return fallback(text); })
+      : fallback(text);
+    copied.then(function () { button.textContent = 'Copied'; },
+                function () { button.textContent = 'Select and copy'; })
+      .then(function () { setTimeout(function () { button.textContent = 'Copy'; }, 2000); });
+  });
+});
+</script>
+</body>
+</html>

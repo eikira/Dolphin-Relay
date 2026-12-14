@@ -154,7 +154,9 @@ std::vector<std::shared_ptr<const UICommon::GameFile>> Core::ScanGames(const std
     {
       continue;
     }
-    auto game = std::make_shared<const UICommon::GameFile>(PathToString(it->path()));
+    // Dolphin takes the file name from after the last "/", also on Windows.
+    auto game = std::make_shared<const UICommon::GameFile>(
+        PathToString(fs::path(it->path().generic_u8string())));
     if (game->IsValid())
       games.push_back(std::move(game));
   }
@@ -261,6 +263,27 @@ void Core::SetBuffer(u32 frames)
   m_buffer = frames;
   if (m_server)
     m_server->AdjustPadBufferSize(frames);
+}
+
+u32 Core::SuggestedBuffer()
+{
+  if (!m_server)
+    return 0;
+  const auto pads = m_server->GetPadMapping();
+  const auto wiimotes = m_server->GetWiimoteMapping();
+  std::vector<u32> pings;
+  for (const auto& player : m_server->GetRelayPlayers())
+  {
+    if (std::ranges::find(pads, player.pid) != pads.end() ||
+        std::ranges::find(wiimotes, player.pid) != wiimotes.end())
+    {
+      pings.push_back(player.ping);
+    }
+  }
+  if (pings.size() < 2)
+    return 0;
+  std::ranges::sort(pings, std::greater{});
+  return std::min(BufferForPings(pings[0], pings[1]), MAX_BUFFER);
 }
 
 void Core::OnDesync(u32 frame, const std::string& player)

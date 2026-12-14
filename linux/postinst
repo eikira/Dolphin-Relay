@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  /opt/dolphin-relay/user-setup.sh
+fi

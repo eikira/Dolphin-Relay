@@ -46,6 +46,16 @@ static bool Equal(const QByteArray& a, const QByteArray& b)
   return difference == 0;
 }
 
+// A new random salt and the slow hash of the password; the password itself is not kept.
+static void StorePassword(QJsonObject& entry, const QString& password)
+{
+  QByteArray salt(16, '\0');
+  for (char& c : salt)
+    c = static_cast<char>(QRandomGenerator::system()->bounded(256));
+  entry[QStringLiteral("salt")] = QString::fromLatin1(salt.toHex());
+  entry[QStringLiteral("hash")] = QString::fromLatin1(Hash(password.toUtf8(), salt).toHex());
+}
+
 Users::Users(QString file) : m_file(std::move(file))
 {
 }
@@ -154,14 +164,10 @@ QString Users::Set(const QString& name, const QString& password, bool admin)
     return QStringLiteral("That is the administrator's name.");
   }
 
-  QByteArray salt(16, '\0');
-  for (char& c : salt)
-    c = static_cast<char>(QRandomGenerator::system()->bounded(256));
   QJsonObject entry;
   entry[QStringLiteral("name")] = name;
   entry[QStringLiteral("admin")] = admin;
-  entry[QStringLiteral("salt")] = QString::fromLatin1(salt.toHex());
-  entry[QStringLiteral("hash")] = QString::fromLatin1(Hash(password.toUtf8(), salt).toHex());
+  StorePassword(entry, password);
   users[key] = entry;
   m_verified.erase(key);
   return Save(users);
@@ -196,12 +202,7 @@ QString Users::ChangePassword(const QString& name, const QString& old_password,
   if (!Equal(Hash(old_password.toUtf8(), salt), stored))
     return QStringLiteral("Current password is incorrect.");
 
-  QByteArray new_salt(16, '\0');
-  for (char& c : new_salt)
-    c = static_cast<char>(QRandomGenerator::system()->bounded(256));
-  entry[QStringLiteral("salt")] = QString::fromLatin1(new_salt.toHex());
-  entry[QStringLiteral("hash")] =
-      QString::fromLatin1(Hash(new_password.toUtf8(), new_salt).toHex());
+  StorePassword(entry, new_password);
   users[key] = entry;
   m_verified.erase(key);
   return Save(users);

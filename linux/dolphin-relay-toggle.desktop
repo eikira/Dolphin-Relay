@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Toggle Dolphin-Relay Mode
+Comment=Switch between Web Control and the Desktop window
+Exec=/opt/dolphin-relay/toggle-mode.sh
+Icon=view-refresh
+Terminal=false
+Categories=Game;

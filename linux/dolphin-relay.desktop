@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Dolphin-Relay
+Comment=Netplay room for Dolphin
+Exec=/opt/dolphin-relay/start.sh
+Icon=network-server
+Terminal=false
+Categories=Game;

@@ -8,6 +8,7 @@
 :root { color-scheme: light dark; --bg:#f3f4f6; --card:#fff; --line:#d4d7dd; --text:#1d2127; --dim:#666e7a; --accent:#2563eb; --bad:#b3261e; --good:#277a3e; --warn:#a85d00; }
 @media (prefers-color-scheme: dark) { :root { --bg:#14161a; --card:#1e2127; --line:#353a44; --text:#e8eaed; --dim:#9aa2ae; --accent:#6c9bff; --bad:#ff8a80; --good:#6fd08c; --warn:#ffb45c; } }
 * { box-sizing: border-box; }
+[hidden] { display:none !important; }  /* .row would otherwise show hidden rows */
 body { margin:0; padding:12px; background:var(--bg); color:var(--text); font:16px/1.4 system-ui, sans-serif; }
 main { max-width:760px; margin:0 auto; }
 section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:12px; }
@@ -72,7 +73,7 @@ summary { cursor:pointer; color:var(--dim); }
   <div class="row">
     <label><input type="checkbox" id="locked"> Lock room</label>
     <span class="grow"></span>
-    <label>Buffer <input type="number" id="buffer" min="1" max="60" style="width:80px"></label>
+    <span>Buffer <button id="auto-buffer" title="Set the buffer from the pings of the players with a controller">Auto</button> <input type="number" id="buffer" min="1" max="60" style="width:80px" aria-label="Buffer"></span>
   </div>
   <h2 style="margin-top:14px">GameCube ports</h2>
   <div class="ports" id="pads"></div>
@@ -214,7 +215,9 @@ function options(select, items, value) {
   if (value !== undefined && document.activeElement !== select) select.value = value;
 }
 
-function chosenFile() { return (state.files || state.games).find(f => f.path === $("games").value); }
+// The files in the Files folder, plus the games found in folders below it.
+function listed() { return state.files.concat(state.games.filter(g => !state.files.some(f => f.path === g.path))); }
+function chosenFile() { return listed().find(f => f.path === $("games").value); }
 
 function ports(kind, box) {
   if (!box.childElementCount) {
@@ -235,13 +238,14 @@ function ports(kind, box) {
 function showSave() {
   const f = chosenFile();
   const isGame = f && (f.is_game !== false);
+  const inFolder = f && state.files.includes(f);
   $("saveinfo").textContent = !f ? "" : !isGame ? "Not a Dolphin game file (cannot be started)."
       : f.save ? "Server save for the chosen game: yes" : "Server save for the chosen game: none";
   $("remove").disabled = !isGame || !f.save;
   $("upload").disabled = !isGame;
   $("select").disabled = !isGame;
-  $("delete-file").disabled = !f;
-  $("make-link").disabled = !f;
+  $("delete-file").disabled = !inFolder;
+  $("make-link").disabled = !inFolder;
 }
 
 function render() {
@@ -257,7 +261,7 @@ function render() {
   $("address").textContent = "Players connect to " + location.hostname + " port " + s.settings.port;
   $("current").textContent = s.game || "No game selected";
 
-  const list = s.files || s.games;
+  const list = listed();
   const first = !$("games").dataset.key;
   options($("games"), list.map(f => [f.path, f.is_game === false ? f.name : f.name + " (" + f.id + ")"]));
   const current = list.find(f => f.current);
@@ -265,7 +269,7 @@ function render() {
   $("games").dataset.value = $("games").value;
   showSave();
 
-  const activeLinks = s.links || [];
+  const activeLinks = s.links;
   $("links-box").hidden = !activeLinks.length;
   if (!$("link-row").hidden) {
     const shownUrl = $("link-url").value;
@@ -302,7 +306,7 @@ function render() {
       return row;
     }));
   }
-  if (document.activeElement !== $("dl-speed") && s.download_mbps !== undefined)
+  if (document.activeElement !== $("dl-speed"))
     $("dl-speed").value = s.download_mbps;
 
   $("start").disabled = !s.open || s.running || !s.players.length || !s.game;
@@ -404,6 +408,7 @@ $("start").onclick = () => act("start");
 $("stop").onclick = () => act("stop");
 $("locked").onchange = () => act("lock", {value: $("locked").checked});
 $("buffer").onchange = () => act("buffer", {value: Number($("buffer").value)});
+$("auto-buffer").onclick = () => act("auto_buffer");
 $("say").onsubmit = e => {
   e.preventDefault();
   const text = $("message").value.trim();
